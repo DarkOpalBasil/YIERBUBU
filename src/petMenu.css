@@ -22,3 +22,32 @@ button {
 }
 button:hover, button:focus-visible { background: #e9d9ef; outline: none; }
 hr { margin: 4px 6px; height: 1px; border: 0; background: #d7c7d5; }
+
+.character-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 11px 4px;
+  color: inherit;
+  font-size: 13px;
+}
+
+.character-switch .choices {
+  display: flex;
+  gap: 3px;
+}
+
+.character-switch .choices button {
+  width: auto;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: #f3e8e0;
+  font-size: 13px;
+}
+
+.character-switch .choices button.checked {
+  background: #70493d;
+  color: #fffaf7;
+}

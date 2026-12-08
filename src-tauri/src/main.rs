@@ -40,6 +40,10 @@ fn main() {
             #[cfg(any(windows, target_os = "macos"))]
             desktop::pet_menu_paused,
             #[cfg(any(windows, target_os = "macos"))]
+            desktop::pet_menu_character,
+            #[cfg(any(windows, target_os = "macos"))]
+            desktop::hide_pet_window,
+            #[cfg(any(windows, target_os = "macos"))]
             desktop::close_pet_menu,
             #[cfg(target_os = "macos")]
             desktop::set_macos_input,

@@ -144,8 +144,9 @@ function drawSparkLines(ctx: CanvasRenderingContext2D): void {
   }
 }
 
-function drawCuxianText(
+function drawHandwrittenText(
   ctx: CanvasRenderingContext2D,
+  text: string,
   popScale: number, alpha: number, wobbleStep: number, sparkAlpha: number,
 ): void {
   if (alpha <= 0.005) return;
@@ -169,13 +170,13 @@ function drawCuxianText(
   // 透明桌宠叠在任意深浅壁纸上都需要白色外描边保持清晰。
   ctx.lineWidth = 10;
   ctx.strokeStyle = '#ffffff';
-  ctx.strokeText('粗现', 0, 0);
+  ctx.strokeText(text, 0, 0);
 
   ctx.lineWidth = 2.2;
   ctx.strokeStyle = ink;
   ctx.fillStyle = ink;
-  ctx.strokeText('粗现', 0, 0);
-  ctx.fillText('粗现', 0, 0);
+  ctx.strokeText(text, 0, 0);
+  ctx.fillText(text, 0, 0);
 
   if (sparkAlpha > 0.01) {
     ctx.save();
@@ -189,6 +190,25 @@ function drawCuxianText(
     ctx.restore();
   }
   ctx.restore();
+}
+
+function drawCuxianText(
+  ctx: CanvasRenderingContext2D,
+  popScale: number, alpha: number, wobbleStep: number, sparkAlpha: number,
+): void {
+  drawHandwrittenText(ctx, '粗现', popScale, alpha, wobbleStep, sparkAlpha);
+}
+
+// 隐藏倒放时显示的「拜拜~」：全程可见，结尾随动画淡出。
+export function drawFarewellText(ctx: CanvasRenderingContext2D, elapsedMs: number): void {
+  const progress = clamp(elapsedMs / entranceMs, 0, 1);
+  const alpha = progress < 0.78
+    ? smoothStep(clamp(progress / 0.1, 0, 1))
+    : 1 - smoothStep((progress - 0.78) / 0.16);
+  if (alpha <= 0.005) return;
+  const popScale = 0.55 + 0.45 * easeOutBack(clamp(progress / 0.14), 1.7);
+  const wobbleStep = Math.floor(elapsedMs / 180) % 2;
+  drawHandwrittenText(ctx, '拜拜~', popScale, alpha, wobbleStep, 0);
 }
 
 type EyeMode = 'squint' | 'open' | 'blink';
@@ -355,6 +375,7 @@ export function drawEntrance(
   elapsedMs: number,
   character: Character,
   workstation: Workstation,
+  showText = true,
 ): void {
   const pose = poseAt(clamp(elapsedMs, 0, entranceMs));
   const isBubu = character === '布布';
@@ -561,6 +582,6 @@ export function drawEntrance(
   // 5. 扒在键盘后沿的两只小爪，放在键盘前景上方。
   drawRimPaws(ctx, character, pose.pawLift, pose.pawAlpha);
 
-  // 6. 左上角手绘「粗现」字样。
-  drawCuxianText(ctx, pose.textScale, pose.textAlpha, pose.textWobble, pose.sparkAlpha);
+  // 6. 左上角手绘「粗现」字样（隐藏倒放时跳过）。
+  if (showText) drawCuxianText(ctx, pose.textScale, pose.textAlpha, pose.textWobble, pose.sparkAlpha);
 }

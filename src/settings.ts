@@ -15,6 +15,7 @@ const gameModeAction = document.querySelector<HTMLButtonElement>('#game-mode-act
 const gameModeActive = document.querySelector<HTMLSpanElement>('#game-mode-active')!;
 const gameModeStatus = document.querySelector<HTMLParagraphElement>('#game-mode-status')!;
 const gameModeDialog = document.querySelector<HTMLDialogElement>('#game-mode-dialog')!;
+const autostartGameModeRow = document.querySelector<HTMLDivElement>('#autostart-game-mode')!;
 const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
 const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
 const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
@@ -33,6 +34,13 @@ let macosInputState: MacosInputStatus | undefined;
 let macosInputUpdating = false;
 let macosInputRefreshPending = false;
 let saving = Promise.resolve();
+// Windows 上才有「始终以游戏模式启动」；undefined 表示当前平台不支持。
+let autostartGameModeAvailable = false;
+
+function syncAutostartGameModeRow(): void {
+  const autostartInput = form.querySelector<HTMLInputElement>('input[name="autostart"]')!;
+  autostartGameModeRow.hidden = !autostartGameModeAvailable || !autostartInput.checked;
+}
 
 function displayPercentage(input: HTMLInputElement, output: HTMLOutputElement): void {
   const label = `${input.value}%`;
@@ -40,21 +48,26 @@ function displayPercentage(input: HTMLInputElement, output: HTMLOutputElement): 
   input.setAttribute('aria-valuetext', label);
 }
 
-function displayPreferences(preferences: PetPreferences, autostart: boolean, overFullscreen?: boolean): void {
+function displayPreferences(preferences: PetPreferences, autostart: boolean, overFullscreen?: boolean, autostartGameMode?: boolean): void {
   for (const { kind, input, output } of ranges) {
     input.value = String(preferences[kind]);
     displayPercentage(input, output);
   }
   deviceDirection.value = String(preferences.devicesFacePet);
   macosOverFullscreen.hidden = overFullscreen === undefined;
+  autostartGameModeAvailable = autostartGameMode !== undefined;
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')) {
-    if (input.name === 'autostart' || input.name === 'overFullscreen') {
-      input.checked = (input.name === 'autostart' ? autostart : overFullscreen) === true;
+    if (input.name === 'autostart' || input.name === 'overFullscreen' || input.name === 'autostartGameMode') {
+      const value = input.name === 'autostart' ? autostart
+        : input.name === 'overFullscreen' ? overFullscreen
+        : autostartGameMode;
+      input.checked = value === true;
       continue;
     }
     const value = preferences[input.name as keyof PetPreferences];
     input.checked = input.type === 'radio' ? input.value === String(value) : value === true;
   }
+  syncAutostartGameModeRow();
 }
 
 function showError(message: string, error?: unknown): void {
@@ -69,9 +82,9 @@ async function loadSettings(): Promise<void> {
     return;
   }
   try {
-    const { preferences, autostart, gameMode: gameModeEnabled, macosInput, overFullscreen } =
+    const { preferences, autostart, gameMode: gameModeEnabled, macosInput, overFullscreen, autostartGameMode } =
       await tauri.core.invoke<PetSettings>('get_pet_settings');
-    displayPreferences(preferences, autostart, overFullscreen);
+    displayPreferences(preferences, autostart, overFullscreen, autostartGameMode);
     displayMacosInput(macosInput);
     gameMode.hidden = gameModeEnabled === undefined;
     gameModeAction.hidden = gameModeEnabled === true;
@@ -162,6 +175,7 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
       return { kind: 'keyProjection', value: input.checked };
     case 'autostart':
     case 'overFullscreen':
+    case 'autostartGameMode':
       return { kind: input.name, value: input.checked };
   }
 }
@@ -172,6 +186,8 @@ async function savePreference(change: PreferenceChange): Promise<void> {
     status.hidden = true;
   } catch (error) {
     showError('保存设置失败。', error);
+    // 保存失败时重新读取，避免勾选框停留在未生效的状态。
+    void loadSettings();
   }
 }
 
@@ -199,6 +215,17 @@ form.addEventListener('submit', (event) => event.preventDefault());
 form.addEventListener('change', (event) => {
   const change = preferenceFor(event.target);
   if (!change) return;
+  // 关闭开机自启动时同步收起并取消「始终以游戏模式启动」。
+  if (change.kind === 'autostart' && !change.value) {
+    const gameModeInput = form.querySelector<HTMLInputElement>('input[name="autostartGameMode"]')!;
+    if (gameModeInput.checked) {
+      gameModeInput.checked = false;
+      saving = saving.then(() => savePreference({ kind: 'autostartGameMode', value: false }));
+    }
+    syncAutostartGameModeRow();
+  } else if (change.kind === 'autostart') {
+    syncAutostartGameModeRow();
+  }
   saving = saving.then(() => savePreference(change));
 });
 

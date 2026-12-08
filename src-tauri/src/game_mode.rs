@@ -1,7 +1,8 @@
 use std::{
-    env, io,
-    os::windows::ffi::OsStrExt,
+    env, fs, io,
+    os::windows::{ffi::OsStrExt, process::CommandExt},
     path::PathBuf,
+    process::Command,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -15,7 +16,7 @@ use windows::{
             Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE},
             Threading::{
                 GetCurrentProcess, OpenProcess, OpenProcessToken, WaitForSingleObject,
-                PROCESS_SYNCHRONIZE,
+                CREATE_NO_WINDOW, PROCESS_SYNCHRONIZE,
             },
         },
         UI::{
@@ -151,4 +152,102 @@ fn launch_elevated(owner: HWND) -> Result<(), String> {
             format!("无法以管理员身份重启 YIERBUBU：{error}")
         }
     })
+}
+
+const SCHEDULED_TASK_NAME: &str = "YierBubuGameMode";
+
+fn schtasks(args: &[&str]) -> io::Result<std::process::Output> {
+    Command::new("schtasks")
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .output()
+}
+
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// 「始终以游戏模式启动」：注册登录时以最高权限运行的计划任务，开机自启不再弹 UAC。
+/// 用 XML 注册以便取消默认的 72 小时运行时限，并允许电池供电时启动。
+pub fn enable_autostart_game_mode() -> Result<(), String> {
+    let exe = env::current_exe().map_err(|error| format!("无法找到 YIERBUBU 程序：{error}"))?;
+    let user = match (env::var("USERDOMAIN"), env::var("USERNAME")) {
+        (Ok(domain), Ok(name)) => format!("{domain}\\{name}"),
+        _ => return Err("无法确定当前 Windows 用户。".into()),
+    };
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{user}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{user}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{exe}</Command>
+    </Exec>
+  </Actions>
+</Task>"#,
+        user = xml_escape(&user),
+        exe = xml_escape(&exe.to_string_lossy()),
+    );
+    let path = env::temp_dir().join(format!("yierbubu-game-mode-task-{}.xml", std::process::id()));
+    // schtasks /xml 要求 UTF-16 编码的任务定义文件。
+    let mut bytes: Vec<u8> = vec![0xFF, 0xFE];
+    for unit in xml.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    fs::write(&path, bytes).map_err(|error| format!("无法写入计划任务定义：{error}"))?;
+    let result = schtasks(&["/create", "/tn", SCHEDULED_TASK_NAME, "/xml", &path.to_string_lossy(), "/f"]);
+    let _ = fs::remove_file(&path);
+    let output = result.map_err(|error| format!("无法创建计划任务：{error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("创建计划任务失败（请确认已开启游戏模式）：{}", stderr.trim()));
+    }
+    Ok(())
+}
+
+pub fn disable_autostart_game_mode() -> Result<(), String> {
+    let query = schtasks(&["/query", "/tn", SCHEDULED_TASK_NAME])
+        .map_err(|error| format!("无法查询计划任务：{error}"))?;
+    if !query.status.success() {
+        return Ok(()); // 任务已不存在，视为关闭成功。
+    }
+    let output = schtasks(&["/delete", "/tn", SCHEDULED_TASK_NAME, "/f"])
+        .map_err(|error| format!("无法删除计划任务：{error}"))?;
+    if !output.status.success() {
+        return Err("删除计划任务失败，请确认已开启游戏模式。".into());
+    }
+    Ok(())
+}
+
+pub fn autostart_game_mode_enabled() -> bool {
+    schtasks(&["/query", "/tn", SCHEDULED_TASK_NAME])
+        .map(|output| output.status.success())
+        .unwrap_or(false)
 }

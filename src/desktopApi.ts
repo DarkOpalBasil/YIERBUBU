@@ -1,5 +1,7 @@
 import type { Character } from './bearScene';
 
+export type { Character };
+
 interface PetWindow {
   startDragging(): Promise<void>;
   listen<T>(event: string, callback: (event: { payload: T }) => void): Promise<() => void>;
@@ -18,13 +20,14 @@ export type PreferenceChange =
   | {
       [Name in keyof PetPreferences]: { kind: Name; value: PetPreferences[Name] };
     }[keyof PetPreferences]
-  | { kind: 'autostart' | 'overFullscreen'; value: boolean };
+  | { kind: 'autostart' | 'overFullscreen' | 'autostartGameMode'; value: boolean };
 
 export interface PetSettings {
   preferences: PetPreferences;
   inputEnabled: boolean;
   autostart: boolean;
   gameMode?: boolean;
+  autostartGameMode?: boolean;
   macosInput?: MacosInputStatus;
   overFullscreen?: boolean;
 }

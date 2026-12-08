@@ -68,6 +68,8 @@ pub enum PreferenceChange {
     KeyProjection(bool),
     DevicesFacePet(bool),
     Autostart(bool),
+    #[cfg(windows)]
+    AutostartGameMode(bool),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
 }
@@ -180,6 +182,8 @@ pub struct PetSettings {
     autostart: bool,
     #[cfg(windows)]
     game_mode: bool,
+    #[cfg(windows)]
+    autostart_game_mode: bool,
     #[cfg(target_os = "macos")]
     macos_input: InputStatus,
     #[cfg(target_os = "macos")]
@@ -198,9 +202,22 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
     PetSettings {
         preferences: desktop.file.lock().unwrap().saved.preferences,
         input_enabled: desktop.input_enabled(),
-        autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        // 游戏模式计划任务也算开机自启动，勾选状态取两者并集。
+        autostart: app.autolaunch().is_enabled().unwrap_or(false)
+            || {
+                #[cfg(windows)]
+                {
+                    crate::game_mode::autostart_game_mode_enabled()
+                }
+                #[cfg(not(windows))]
+                {
+                    false
+                }
+            },
         #[cfg(windows)]
         game_mode: crate::game_mode::is_elevated(),
+        #[cfg(windows)]
+        autostart_game_mode: crate::game_mode::autostart_game_mode_enabled(),
         #[cfg(target_os = "macos")]
         macos_input,
         #[cfg(target_os = "macos")]
@@ -263,13 +280,37 @@ pub fn set_pet_preference(
                 .map_err(|error| error.to_string())?;
         }
         PreferenceChange::Autostart(enabled) => {
+            #[cfg(windows)]
+            if !enabled {
+                // 关闭开机自启动时一并关掉「始终以游戏模式启动」的计划任务。
+                crate::game_mode::disable_autostart_game_mode()?;
+            }
             let manager = app.autolaunch();
-            let result = if enabled {
-                manager.enable()
-            } else {
+            // 计划任务已负责开机自启时跳过普通自启动，避免重复拉起两个实例。
+            #[cfg(windows)]
+            let use_task = enabled && crate::game_mode::autostart_game_mode_enabled();
+            #[cfg(not(windows))]
+            let use_task = false;
+            let result = if !enabled {
                 manager.disable()
+            } else if use_task {
+                Ok(())
+            } else {
+                manager.enable()
             };
             return result.map_err(|error| error.to_string());
+        }
+        #[cfg(windows)]
+        PreferenceChange::AutostartGameMode(enabled) => {
+            let manager = app.autolaunch();
+            if enabled {
+                crate::game_mode::enable_autostart_game_mode()?;
+                // 由计划任务以最高权限自启，关闭普通自启动避免双实例竞争。
+                return manager.disable().map_err(|error| error.to_string());
+            }
+            crate::game_mode::disable_autostart_game_mode()?;
+            // 取消游戏模式自启后恢复普通自启动（开机自启动仍处于勾选状态）。
+            return manager.enable().map_err(|error| error.to_string());
         }
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(enabled) => {
@@ -297,6 +338,8 @@ pub fn set_pet_preference(
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
         PreferenceChange::Autostart(_) => unreachable!(),
+        #[cfg(windows)]
+        PreferenceChange::AutostartGameMode(_) => unreachable!(),
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
     }
@@ -707,12 +750,16 @@ fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
 
 #[cfg(any(windows, target_os = "macos"))]
 fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> tauri::Result<()> {
+    let was_visible = desktop.visible.swap(visible, Ordering::Relaxed);
     if visible {
         window.show()?;
+        // 从隐藏状态重新显示时，让前端重播出场动画。
+        if !was_visible {
+            let _ = window.emit("pet-show", ());
+        }
     } else {
         window.hide()?;
     }
-    desktop.visible.store(visible, Ordering::Relaxed);
     let _ = window.emit("pet-input-enabled", desktop.input_enabled());
     #[cfg(any(windows, target_os = "macos"))]
     if let Some(items) = desktop.tray_items.get() {
@@ -737,6 +784,7 @@ pub enum MenuAction {
     EnablePassThrough,
     DisablePassThrough,
     Reset,
+    RandomAction,
     Quit,
 }
 
@@ -769,8 +817,12 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                     }
                 });
             }
-            MenuAction::Hide | MenuAction::Show => {
-                set_visible(&window, &desktop, matches!(action, MenuAction::Show))?;
+            MenuAction::Hide => {
+                // 先让前端播放倒放出场的隐藏动画，播完再真正隐藏窗口。
+                let _ = window.emit("pet-hide", ());
+            }
+            MenuAction::Show => {
+                set_visible(&window, &desktop, true)?;
             }
             MenuAction::Pause | MenuAction::Resume => {
                 let paused = matches!(action, MenuAction::Pause);
@@ -802,6 +854,11 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 let scale = desktop.file.lock().unwrap().saved.preferences.scale;
                 reset_position(&window, desktop.size(scale))?;
                 set_visible(&window, &desktop, true)?;
+            }
+            MenuAction::RandomAction => {
+                // 随机动作由主窗口按当前角色挑选可播放的动作。
+                set_visible(&window, &desktop, true)?;
+                let _ = window.emit("pet-random-action", ());
             }
             MenuAction::Quit => unreachable!(),
         }
@@ -895,6 +952,21 @@ pub async fn open_pet_menu(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn pet_menu_paused(desktop: State<'_, Desktop>) -> bool {
     desktop.paused.load(Ordering::Relaxed)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[tauri::command]
+pub fn pet_menu_character(desktop: State<'_, Desktop>) -> Character {
+    desktop.file.lock().unwrap().saved.preferences.character
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[tauri::command]
+pub fn hide_pet_window(window: WebviewWindow, desktop: State<'_, Desktop>) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("请从桌宠主窗口隐藏".into());
+    }
+    set_visible(&window, &desktop, false).map_err(|e| e.to_string())
 }
 
 #[cfg(any(windows, target_os = "macos"))]

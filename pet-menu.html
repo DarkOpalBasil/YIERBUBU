@@ -1,21 +1,32 @@
 <!doctype html>
 <html lang="zh-CN">
+
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>桌宠快捷菜单</title>
   <script type="module" src="/src/petMenu.ts"></script>
 </head>
+
 <body>
   <div role="menu" aria-label="桌宠快捷菜单">
-    <button role="menuitem" data-action="settings">设置…</button>
+    <button role="menuitem" data-action="settings">更多设置…</button>
     <hr>
+    <div class="character-switch" id="character-switch" role="group" aria-label="切换角色">
+      <span>角色</span>
+      <div class="choices">
+        <button type="button" data-character="一二" id="character-yier">一二</button>
+        <button type="button" data-character="布布" id="character-bubu">布布</button>
+      </div>
+    </div>
     <button role="menuitem" data-action="hide">隐藏桌宠</button>
     <button role="menuitem" data-action="pause" id="pause">暂停键鼠响应</button>
     <button role="menuitem" data-action="enablePassThrough">开启鼠标穿透</button>
     <button role="menuitem" data-action="reset">重置位置</button>
+    <button role="menuitem" data-action="randomAction">随机动作</button>
     <hr>
     <button role="menuitem" data-action="quit">退出</button>
   </div>
 </body>
+
 </html>

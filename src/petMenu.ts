@@ -1,14 +1,26 @@
 import './petMenu.css';
-import { tauri } from './desktopApi';
+import { tauri, type Character } from './desktopApi';
 
 const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
 const pause = document.querySelector<HTMLButtonElement>('#pause')!;
+const characterButtons = [...document.querySelectorAll<HTMLButtonElement>('#character-switch [data-character]')];
+
+function displayCharacter(character: Character): void {
+  for (const button of characterButtons) {
+    button.classList.toggle('checked', button.dataset.character === character);
+    button.setAttribute('aria-pressed', String(button.dataset.character === character));
+  }
+}
 
 async function refresh() {
   if (!tauri) return;
-  const paused = await tauri.core.invoke<boolean>('pet_menu_paused');
+  const [paused, character] = await Promise.all([
+    tauri.core.invoke<boolean>('pet_menu_paused'),
+    tauri.core.invoke<Character>('pet_menu_character'),
+  ]);
   pause.textContent = paused ? '恢复键鼠响应' : '暂停键鼠响应';
   pause.dataset.action = paused ? 'resume' : 'pause';
+  displayCharacter(character);
 }
 
 function opened() {
@@ -23,6 +35,16 @@ function dismiss(action?: string) {
 for (const item of items) {
   item.addEventListener('click', () => dismiss(item.dataset.action));
 }
+
+for (const button of characterButtons) {
+  button.addEventListener('click', async () => {
+    const character = button.dataset.character as Character;
+    displayCharacter(character);
+    await tauri?.core.invoke('set_pet_preference', { change: { kind: 'character', value: character } })
+      .catch(console.error);
+  });
+}
+
 document.addEventListener('keydown', event => {
   const current = items.indexOf(document.activeElement as HTMLButtonElement);
   let next: number;

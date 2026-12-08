@@ -11,7 +11,7 @@ import {
   type IdleKind,
 } from './idleActions';
 import { characterSwitchMs, drawCharacterSwitch, switchSpritesReady } from './characterSwitch';
-import { drawEntrance, entranceMs } from './entrance';
+import { drawEntrance, drawFarewellText, entranceMs } from './entrance';
 import { drawExit, exitMs, redrawWhenExitLoads } from './exit';
 import { drawStretchFrame, stretchFramesReady } from './stretch';
 import { stretchChairMotion, stretchDurationMs } from './stretchMotion';
@@ -118,6 +118,25 @@ function pickShortIdle(character: Character): ShortIdleKind {
   return available[available.length - 1];
 }
 
+// 右键「随机动作」：在当前角色可播放的动作里加权随机（补妆仅一二、抠鼻屎仅布布）。
+function pickRandomIdle(character: Character): IdleKind {
+  const available: { kind: IdleKind; weight: number }[] = [
+    { kind: 'fishing', weight: 1 },
+    { kind: 'phone', weight: 1 },
+  ];
+  for (const kind of shortIdleKinds) {
+    const action = shortIdleActions[kind];
+    if ('ready' in action && !action.ready(character)) continue;
+    available.push({ kind, weight: action.weight });
+  }
+  let draw = Math.random() * available.reduce((total, entry) => total + entry.weight, 0);
+  for (const entry of available) {
+    draw -= entry.weight;
+    if (draw < 0) return entry.kind;
+  }
+  return available[available.length - 1].kind;
+}
+
 function randomShortIdleDelay(): number {
   return shortIdleMinMs + Math.random() * (shortIdleMaxMs - shortIdleMinMs);
 }
@@ -152,6 +171,33 @@ if (!canvas || !status || !context || !characters) {
 }
 
 void startBearScene(canvas, context, status, characters);
+
+// 悬停提示：满足 3 秒才显示，移开或操作立即隐藏，避免原生 title 立刻弹出的干扰。
+function installHoverTip(target: HTMLElement): void {
+  const tip = document.createElement('div');
+  tip.className = 'pet-hover-tip';
+  tip.textContent = '按住头顶揉一揉，按住左脸颊捏一捏，拖动身体或键盘移动桌宠，双击或右键播放随机动作';
+  tip.hidden = true;
+  document.body.append(tip);
+
+  let timer: number | undefined;
+  const hide = () => {
+    window.clearTimeout(timer);
+    timer = undefined;
+    tip.hidden = true;
+  };
+  target.addEventListener('pointerenter', (event) => {
+    if (event.pointerType && event.pointerType !== 'mouse') return;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      tip.hidden = false;
+    }, 3_000);
+  });
+  for (const type of ['pointerleave', 'pointerdown', 'wheel'] as const) {
+    target.addEventListener(type, hide, { passive: true });
+  }
+  window.addEventListener('blur', hide);
+}
 
 function pressDepthAt(progress: number): number {
   return Math.max(0, (progress - contactProgress) / (1 - contactProgress));
@@ -240,7 +286,7 @@ async function startBearScene(
       console.error('读取桌宠设置失败', error);
     }
     canvas.tabIndex = 0;
-    canvas.title = '按住头顶揉一揉，按住左脸颊捏一捏，拖动身体或键盘移动桌宠，右键打开桌宠菜单';
+    installHoverTip(canvas);
     canvas.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       void core.invoke('open_pet_menu', { x: event.clientX, y: event.clientY }).catch((error: unknown) => {
@@ -259,6 +305,7 @@ async function startBearScene(
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let entranceStartedAt: number | null = reducedMotion.matches || document.hidden ? null : performance.now();
   let exitStartedAt: number | null = null;
+  let hideStartedAt: number | null = null;
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
   const left: HandMotion = { target: null, pose: null, from: null, travel: 1 };
@@ -280,6 +327,7 @@ async function startBearScene(
   let sweatIdleTimer: number | undefined;
   let lastActivityAt = performance.now();
   let activeIdle: { kind: IdleKind; startedAt: number } | null = null;
+  let lockedIdle: { startedAt: number; durationMs: number } | null = null;
   let idleExit: IdleExit | null = null;
   let pendingSleep = false;
   let lastLongIdle: LongIdleKind | null = null;
@@ -355,16 +403,35 @@ async function startBearScene(
     return Math.min(lastActivityAt + idleDelayMs, nextShortIdleAt()) - now;
   }
 
-  function startIdle(kind: IdleKind, now: number): void {
+  function idleDurationMs(kind: IdleKind): number {
+    // 长动作（摸鱼/玩手机）本身是循环的，手动触发时给一个明确的播放时长。
+    if (isShortIdle(kind)) return shortIdleActions[kind].durationMs;
+    return kind === 'fishing' ? 6_000 : 7_500;
+  }
+
+  function startIdle(kind: IdleKind, now: number, locked = false): void {
     activeIdle = { kind, startedAt: now };
+    // 短动作的 durationMs 已含入场时间，长动作再补上入场，避免多播。
+    const durationMs = isShortIdle(kind)
+      ? idleDurationMs(kind)
+      : idleDurationMs(kind) + idleEnterDuration(kind);
+    lockedIdle = locked ? { startedAt: now, durationMs } : null;
     pendingSleep = false;
     projectionLayer.replaceChildren();
     updateSceneLabel();
     status.textContent = `${character}${idleDescriptions[kind]}`;
   }
 
+  function endLockedIdle(now: number): void {
+    if (!lockedIdle) return;
+    beginIdleExit(now);
+    scheduleIdleTick(now);
+    scheduleMotion();
+  }
+
   function beginIdleExit(now: number, queueSleep = false): void {
     if (!activeIdle) return;
+    lockedIdle = null;
     const elapsedMs = now - activeIdle.startedAt;
     if (isShortIdle(activeIdle.kind)) lastShortIdleEndedAt = now;
     if (reducedMotion.matches) {
@@ -392,11 +459,31 @@ async function startBearScene(
     window.clearTimeout(idleTimer);
     idleTimer = undefined;
     idleTimerAt = Infinity;
-    if (document.hidden || entranceStartedAt !== null || exitStartedAt !== null) return;
+    if (document.hidden || entranceStartedAt !== null || exitStartedAt !== null || hideStartedAt !== null) return;
 
     if (!activeIdle) {
       if (pendingSleep || idleExit) return;
       armIdleTimer(now, nextIdleWaitMs(now));
+      return;
+    }
+
+    // 手动触发的随机动作按固定时长播放，到点自动结束；期间不插播其他待机。
+    if (lockedIdle) {
+      const remaining = lockedIdle.startedAt + lockedIdle.durationMs - now;
+      if (remaining <= 0) {
+        endLockedIdle(now);
+        return;
+      }
+      if (reducedMotion.matches) {
+        armIdleTimer(now, remaining);
+        return;
+      }
+      const elapsed = now - activeIdle.startedAt;
+      const enterMs = idleEnterDuration(activeIdle.kind);
+      const frameWait = elapsed < enterMs
+        ? Math.min(enterMs - elapsed, deskIdleFrameMs)
+        : activeIdle.kind === 'fishing' ? fishingFrameMs : deskIdleFrameMs;
+      armIdleTimer(now, Math.min(frameWait, remaining));
       return;
     }
 
@@ -457,6 +544,23 @@ async function startBearScene(
       headHitArea = null;
       fishingFrameVisible = false;
       drawExit(ctx, elapsed, character, workstation);
+      return;
+    }
+    // 隐藏动画：倒放出场动画（从正常坐姿钻回键盘后面），左上角显示「拜拜~」。
+    if (hideStartedAt !== null) {
+      const elapsed = now - hideStartedAt;
+      if (elapsed < entranceMs) {
+        headHitArea = null;
+        fishingFrameVisible = false;
+        drawEntrance(ctx, entranceMs - elapsed, character, workstation, false);
+        drawFarewellText(ctx, elapsed);
+        return;
+      }
+      // 倒放播完，通知 Rust 真正隐藏窗口。
+      hideStartedAt = null;
+      void tauri?.core.invoke('hide_pet_window').catch((error: unknown) => {
+        console.error('隐藏桌宠失败', error);
+      });
       return;
     }
     if (entranceStartedAt !== null) {
@@ -541,6 +645,7 @@ async function startBearScene(
 
   function updateSceneLabel(): void {
     const label = exitStartedAt !== null ? `${character}正在蹬桌下班`
+      : hideStartedAt !== null ? `${character}正在躲回键盘后`
       : entranceStartedAt !== null ? `${character}正在从键盘后粗现`
       : characterSwitch ? `${character}正在交接给${characterSwitch.to}`
       : cheekPinchGesture ? `${character}正在被捏脸`
@@ -588,7 +693,7 @@ async function startBearScene(
     window.clearTimeout(idleTimer);
     idleTimer = undefined;
     idleTimerAt = Infinity;
-    if (document.hidden || entranceStartedAt !== null || exitStartedAt !== null) return;
+    if (document.hidden || entranceStartedAt !== null || exitStartedAt !== null || hideStartedAt !== null) return;
 
     const now = performance.now();
     if (activeIdle === null) {
@@ -618,7 +723,7 @@ async function startBearScene(
   }
 
   function recordActivity(): void {
-    if (inputEnabled) wakeFromIdle();
+    if (inputEnabled && !lockedIdle) wakeFromIdle();
   }
 
   function wakeFromIdle(): void {
@@ -747,7 +852,7 @@ async function startBearScene(
     const handsMoving = updateScene(seconds);
     const idleEntering = !document.hidden && activeIdle !== null
       && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
-    if (keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
+    if (keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || hideStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
       frameId = requestAnimationFrame(animate);
     }
     else {
@@ -829,8 +934,32 @@ async function startBearScene(
     return event.code === 'Tab' || event.code === 'Escape' || event.metaKey || event.ctrlKey || event.altKey;
   }
 
+  function playRandomAction(): void {
+    if (entranceStartedAt !== null || exitStartedAt !== null || characterSwitch) return;
+    const now = performance.now();
+    // 手动触发的动作按本次点击重新计时，避免被自动打瞌睡逻辑立刻打断。
+    lastActivityAt = now;
+    // 已有待机动作时直接切到新的随机动作，不播放退场过渡。
+    if (activeIdle) beginIdleExit(now);
+    idleExit = null;
+    pendingSleep = false;
+    startIdle(pickRandomIdle(character), now, true);
+    scheduleIdleTick(now);
+    scheduleMotion();
+  }
+
+  // 双击桌宠播放随机动作。
+  canvas.addEventListener('dblclick', (event) => {
+    if (event.button !== 0 || exitStartedAt !== null) return;
+    // 双击可能先触发了揉头/捏脸手势，先收起来再播放。
+    if (stopHeadRub()) scheduleMotion();
+    if (stopCheekPinch(true)) scheduleMotion();
+    finishKeyTap(false);
+    playRandomAction();
+  });
+
   window.addEventListener('keydown', (event) => {
-    if (!inputEnabled || exitStartedAt !== null) return;
+    if (!inputEnabled || lockedIdle || exitStartedAt !== null) return;
     recordActivity();
     if (event.target instanceof Element && header.contains(event.target)
       && (event.code === 'Space' || event.code === 'Enter' || event.code.startsWith('Arrow'))) return;
@@ -841,7 +970,7 @@ async function startBearScene(
   });
 
   window.addEventListener('keyup', (event) => {
-    if (!inputEnabled || exitStartedAt !== null) return;
+    if (!inputEnabled || lockedIdle || exitStartedAt !== null) return;
     recordActivity();
     const source = `key:${event.code}`;
     if (!inputs.has(source)) return;
@@ -874,6 +1003,8 @@ async function startBearScene(
 
   window.addEventListener('pointermove', (event) => {
     if (event.pointerType !== 'mouse' || !inputEnabled) return;
+    // 随机动作播放期间忽略鼠标移动，不打断动作。
+    if (lockedIdle) return;
     recordActivity();
     if (cheekPinchGesture?.pointerId === event.pointerId) {
       if ((event.buttons & 1) === 0) {
@@ -1012,6 +1143,11 @@ async function startBearScene(
 
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || (event.ctrlKey && navigator.platform.startsWith('Mac')) || exitStartedAt !== null) return;
+    // 随机动作播放期间点击桌宠，立即停止动作，不触发其他交互。
+    if (lockedIdle) {
+      endLockedIdle(performance.now());
+      return;
+    }
     if (!inputEnabled) {
       if (event.isPrimary) void petWindow?.startDragging();
       return;
@@ -1076,6 +1212,7 @@ async function startBearScene(
     // 失焦清空所有输入来源，防止系统把 keyup 送给其他窗口时留下压住的键。
     inputs.clear();
     motions.clear();
+    lockedIdle = null;
     typingStartedAt = -Infinity;
     lastKeyPressAt = -Infinity;
     clearSweat();
@@ -1099,6 +1236,11 @@ async function startBearScene(
     void petWindow.listen<boolean>('pet-input-enabled', ({ payload }) => {
       if (inputEnabled === payload) return;
       inputEnabled = payload;
+      // 显示桌宠时取消正在播放的隐藏动画。
+      if (payload && hideStartedAt !== null) {
+        hideStartedAt = null;
+        updateSceneLabel();
+      }
       resetInput();
       projectionLayer.replaceChildren();
     });
@@ -1116,9 +1258,10 @@ async function startBearScene(
       setProjectionEnabled(payload.keyProjection);
       selectCharacter(payload.character);
     });
+    void petWindow.listen('pet-random-action', () => playRandomAction());
     void petWindow.listen<PetAction>('pet-input', ({ payload }) => {
       if (payload.kind === 'reset') nativeMouse = false;
-      if (!inputEnabled || document.hidden || exitStartedAt !== null) return;
+      if (!inputEnabled || lockedIdle || document.hidden || exitStartedAt !== null) return;
       if (payload.kind !== 'reset') recordActivity();
       if (payload.kind === 'mouse') {
         nativeMouse = true;
@@ -1135,6 +1278,36 @@ async function startBearScene(
           if (key) hold(source, key, true);
         }
       }
+    });
+    void petWindow.listen('pet-show', () => {
+      // 从隐藏状态重新显示时，重播一次出场动画。
+      exitStartedAt = null;
+      hideStartedAt = null;
+      wakeFromIdle();
+      stopCheekPinch(true);
+      resetInput();
+      projectionLayer.replaceChildren();
+      entranceStartedAt = reducedMotion.matches ? null : performance.now();
+      updateSceneLabel();
+      scheduleMotion();
+    });
+    void petWindow.listen('pet-hide', () => {
+      if (hideStartedAt !== null || exitStartedAt !== null) return;
+      endEntrance();
+      wakeFromIdle();
+      stopCheekPinch(true);
+      resetInput();
+      projectionLayer.replaceChildren();
+      // 减少动态效果时不播倒放，直接隐藏窗口。
+      if (reducedMotion.matches) {
+        void tauri?.core.invoke('hide_pet_window').catch((error: unknown) => {
+          console.error('隐藏桌宠失败', error);
+        });
+        return;
+      }
+      hideStartedAt = performance.now();
+      updateSceneLabel();
+      scheduleMotion();
     });
     void petWindow.listen('pet-exit', () => {
       if (exitStartedAt !== null) return;
