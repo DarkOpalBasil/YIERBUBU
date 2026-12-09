@@ -475,8 +475,19 @@ pub fn set_pet_preference(
     saved.map_err(|error| error.to_string())
 }
 
+/// 悬挂贴图的挂钩顶部中心，以窗口客户区为原点的逻辑像素坐标。
+/// 前端传 `{ x, y }` 对象，必须用 struct 接收（serde 元组只接受数组）。
+#[derive(Deserialize)]
+pub struct DragHook {
+    pub x: f64,
+    pub y: f64,
+}
+
 #[tauri::command]
-pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
+pub fn start_pet_dragging(
+    window: WebviewWindow,
+    hook: Option<DragHook>,
+) -> Result<(), String> {
     if window.label() != "main" {
         return Ok(());
     }
@@ -490,11 +501,18 @@ pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
                 },
                 WindowsAndMessaging::{
                     GetCursorPos, GetSystemMetrics, PostMessageW, HTCAPTION, SM_SWAPBUTTON,
-                    WM_NCLBUTTONDOWN,
+                    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WM_NCLBUTTONDOWN,
                 },
             },
         };
         let hwnd = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+        // `hook` is where the hanging artwork's hook tip sits, in logical pixels relative to
+        // the window's client area. The system move loop keeps the cursor at a fixed offset
+        // from the window, so the window is first placed with the hook tip under the cursor.
+        let hook = hook.map(|DragHook { x, y }| {
+            let factor = window.scale_factor().unwrap_or(1.0);
+            (x * factor, y * factor)
+        });
         // Bypass tao's `window_state.dragging` lock, which never clears if a quick click
         // never triggers WM_EXITSIZEMOVE, and pass packed cursor coordinates in LPARAM.
         window
@@ -509,6 +527,17 @@ pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
                 }
                 let mut pos = POINT::default();
                 let _ = GetCursorPos(&mut pos);
+                if let Some((hook_x, hook_y)) = hook {
+                    let _ = SetWindowPos(
+                        HWND(hwnd as *mut _),
+                        None,
+                        pos.x - hook_x.round() as i32,
+                        pos.y - hook_y.round() as i32,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
                 let lparam = LPARAM(
                     ((pos.x as u16 as usize) | ((pos.y as u16 as usize) << 16)) as isize,
                 );
@@ -520,12 +549,57 @@ pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
                     lparam,
                 );
             })
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        watch_drag_release(&window);
     }
     #[cfg(not(windows))]
     {
+        let _ = hook;
         window.start_dragging().map_err(|error| error.to_string())
     }
+    Ok(())
+}
+
+/// The system move loop swallows the pointer-up, so poll the primary button and emit
+/// `pet-drag-ended` once it is released, letting the webview leave the hanging artwork.
+#[cfg(windows)]
+fn watch_drag_release(window: &WebviewWindow) {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
+            WindowsAndMessaging::{GetSystemMetrics, IsWindow, SM_SWAPBUTTON},
+        },
+    };
+    let Ok(handle) = window.hwnd() else {
+        return;
+    };
+    // HWND wraps a raw pointer, which is not `Send`; carry it across the thread as an integer.
+    let hwnd = handle.0 as isize;
+    let app = window.app_handle().clone();
+    std::thread::spawn(move || unsafe {
+        let hwnd = HWND(hwnd as *mut _);
+        let primary_button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+            VK_RBUTTON
+        } else {
+            VK_LBUTTON
+        };
+        // The button is normally still down when polling starts; give a quick click time to
+        // register so it is not mistaken for a finished drag.
+        let started = std::time::Instant::now();
+        let mut was_down = false;
+        loop {
+            if !IsWindow(Some(hwnd)).as_bool() {
+                return;
+            }            if GetAsyncKeyState(i32::from(primary_button.0)) < 0 {
+                was_down = true;
+            } else if was_down || started.elapsed() > Duration::from_millis(400) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        let _ = app.emit("pet-drag-ended", ());
+    });
 }
 
 #[tauri::command]
@@ -1097,6 +1171,8 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 let scale = desktop.file.lock().unwrap().saved.preferences.scale;
                 reset_position(&window, desktop.size(scale))?;
                 set_visible(&window, &desktop, true)?;
+                // 位置变化后立即同步悬停光标，让前端及时更新透明状态。
+                sync_pass_through_cursor(&window, &desktop);
             }
             MenuAction::RandomAction => {
                 // 随机动作由主窗口按当前角色挑选可播放的动作。
@@ -1316,6 +1392,12 @@ fn current_pass_through_cursor(
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn sync_pass_through_cursor(window: &WebviewWindow, desktop: &Desktop) {
+    let next = current_pass_through_cursor(window, desktop);
+    let _ = window.emit("pet-pass-through-cursor", next);
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn sync_pass_through_hover(app: &AppHandle) {
     let Some(desktop) = app.try_state::<Desktop>() else {
         return;
@@ -1337,6 +1419,7 @@ fn sync_pass_through_hover(app: &AppHandle) {
     let handle = app.clone();
     *watcher = Some(async_runtime::spawn(async move {
         let mut last = None;
+        let mut last_origin: Option<(i32, i32)> = None;
         loop {
             let Some(desktop) = handle.try_state::<Desktop>() else {
                 break;
@@ -1345,7 +1428,15 @@ fn sync_pass_through_hover(app: &AppHandle) {
                 break;
             };
             let next = current_pass_through_cursor(&window, &desktop);
-            if next != last {
+            // 窗口移动（拖动 / 重置位置）后即使归一化坐标没变也要重新推送，
+            // 否则前端的悬停状态会与光标实际位置脱节。
+            let origin = window
+                .inner_position()
+                .ok()
+                .map(|position| (position.x, position.y));
+            let moved = origin != last_origin;
+            last_origin = origin;
+            if moved || next != last {
                 last = next;
                 let _ = window.emit("pet-pass-through-cursor", next);
             }

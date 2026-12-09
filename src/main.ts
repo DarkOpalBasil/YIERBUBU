@@ -16,6 +16,7 @@ import {
 import { characterSwitchMs, drawCharacterSwitch, switchSpritesReady } from './characterSwitch';
 import { drawEntrance, drawFarewellText, entranceMs } from './entrance';
 import { drawExit, exitMs, redrawWhenExitLoads } from './exit';
+import { drawHangFrame, hangHook } from './hang';
 import { drawStretchFrame } from './stretch';
 import { stretchChairMotion, stretchDurationMs } from './stretchMotion';
 import { whistleDurationMs } from './whistle';
@@ -310,6 +311,8 @@ async function startBearScene(
   let passThroughHovered = false;
   let lastHoverCheckAt = -Infinity;
   let exitStartedAt: number | null = null;
+  // 拖拽期间整个场景只显示「挂钩悬挂」动效，挂钩顶部中心即鼠标位置。
+  let dragStartedAt: number | null = null;
   let nativeFrameEnabled = true;
   let nativeFrameVisible = false;
   let nativeFrameTimer: number | undefined;
@@ -342,12 +345,37 @@ async function startBearScene(
 
   function startPetDragging(): void {
     if (!tauri) return;
-    void tauri.core.invoke('start_pet_dragging').catch((error: unknown) => {
+    // 拖拽期间只显示挂钩悬挂动效；窗口由 start_pet_dragging 摆到挂钩顶部中心贴住鼠标。
+    if (dragStartedAt === null) {
+      dragStartedAt = performance.now();
+      cancelCharacterPress();
+      updateSceneLabel();
+      scheduleMotion();
+    }
+    // 挂钩顶部中心在窗口客户区内的逻辑像素位置（场景坐标按画布尺寸等比换算）。
+    const box = canvas.getBoundingClientRect();
+    const hook = box.width > 0 && box.height > 0
+      ? {
+          x: (hangHook.x / scene.width) * box.width + box.left,
+          y: (hangHook.y / scene.height) * box.height + box.top,
+        }
+      : null;
+    void tauri.core.invoke('start_pet_dragging', { hook }).catch((error: unknown) => {
       console.error('拖动桌宠窗口失败', error);
+      endPetDragging();
     });
   }
 
+  function endPetDragging(): void {
+    if (dragStartedAt === null) return;
+    dragStartedAt = null;
+    wakeFromIdle();
+    updateSceneLabel();
+    scheduleMotion();
+  }
+
   function isCursorOnCharacter(cursor: PassThroughCursor): boolean {
+    if (dragStartedAt !== null) return false;
     if (canvas.width <= 0 || canvas.height <= 0) return false;
     const x = Math.min(canvas.width - 1, Math.max(0, Math.floor(cursor.x * canvas.width)));
     const y = Math.min(canvas.height - 1, Math.max(0, Math.floor(cursor.y * canvas.height)));
@@ -722,6 +750,11 @@ async function startBearScene(
     if (frameBuffer) ctx.reset?.();
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
+    if (dragStartedAt !== null) {
+      headHitArea = null;
+      drawHangFrame(ctx, character, now - dragStartedAt);
+      return;
+    }
     if (exitStartedAt !== null) {
       const elapsed = Math.min(now - exitStartedAt, exitMs);
       headHitArea = null;
@@ -844,7 +877,8 @@ async function startBearScene(
   }
 
   function updateSceneLabel(): void {
-    const label = exitStartedAt !== null ? `${character}正在蹬桌下班`
+    const label = dragStartedAt !== null ? `${character}正被拎起来`
+      : exitStartedAt !== null ? `${character}正在蹬桌下班`
       : hideStartedAt !== null ? `${character}正在躲回键盘后`
         : entranceStartedAt !== null ? `${character}正在从键盘后粗现`
           : characterSwitch ? `${character}正在交接给${characterSwitch.to}`
@@ -1077,7 +1111,7 @@ async function startBearScene(
     const handsMoving = updateScene(seconds);
     const idleEntering = !document.hidden && activeIdle !== null
       && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
-    if (canvasProjections.length || keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || hideStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
+    if (canvasProjections.length || keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || hideStartedAt !== null || dragStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
       frameId = requestAnimationFrame(animate);
     }
     else {
@@ -1620,6 +1654,13 @@ async function startBearScene(
           if (key) hold(source, key, true);
         }
       }
+    });
+    void petWindow.listen('pet-drag-ended', () => {
+      endPetDragging();
+    });
+    // 系统移动循环期间 WebView 收不到 pointerup，这里只兜底未真正进入移动循环的情况。
+    window.addEventListener('pointerup', (event) => {
+      if (event.button === 0 && dragStartedAt !== null) endPetDragging();
     });
     void petWindow.listen('pet-show', () => {
       // 从隐藏状态重新显示时，重播一次出场动画。
