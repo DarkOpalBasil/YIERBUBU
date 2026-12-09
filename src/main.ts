@@ -489,7 +489,7 @@ async function startBearScene(
   let selectedCharacter = character;
   let characterSwitch: { to: Character; startedAt: number } | null = null;
   let gazeKey: KeyPlacement | undefined;
-  let entranceStartedAt: number | null = null;
+  let entranceStartedAt: number | null = performance.now();
   let hideStartedAt: number | null = null;
   let windowVisible = true;
   function isHidden(): boolean {

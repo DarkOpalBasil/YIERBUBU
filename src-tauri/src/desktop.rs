@@ -896,9 +896,14 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     let builder = builder.visible_on_all_workspaces(true);
     #[cfg(windows)]
-    let tray = app
-        .tray_by_id("pet-tray")
-        .expect("Windows tray is configured");
+    let (builder, tray) = {
+        let tray = app
+            .tray_by_id("pet-tray")
+            .expect("Windows tray is configured");
+        // 创建时即指定托盘为 owner：owned window 不会在任务栏注册独立按钮。
+        // 仅靠 WS_EX_TOOLWINDOW 在部分 Windows 版本上不可靠，owner 关系由外壳保证。
+        (builder.owner_raw(tray_owner(&tray)?), tray)
+    };
     let window = builder.build()?;
     #[cfg(target_os = "linux")]
     {

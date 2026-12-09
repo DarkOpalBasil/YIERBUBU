@@ -79,19 +79,22 @@
             <div id="macos-over-fullscreen" hidden>
               <label class="switch-row">在全屏应用上方显示（隐藏程序坞图标）<input type="checkbox" name="overFullscreen"></label>
             </div>
+          </section>
+          <section aria-labelledby="startup-title">
+            <h2 id="startup-title">启动设置</h2>
             <label class="switch-row">开机自启动<input type="checkbox" id="autostart"></label>
             <div id="autostart-game-mode-row" class="sub-option" hidden>
-              <label class="switch-row">以游戏模式自启动<input type="checkbox" id="autostart-game-mode"></label>
+              <label class="switch-row">始终以游戏模式启动（管理员身份）<input type="checkbox" id="autostart-game-mode"></label>
             </div>
             <p id="autostart-status" role="status"></p>
-          </section>
-          <section id="game-mode" aria-labelledby="game-mode-label" hidden>
-            <div class="switch-row">
-              <h2 id="game-mode-label">游戏模式</h2>
-              <button type="button" id="game-mode-action" aria-labelledby="game-mode-label game-mode-action">开启</button>
-              <span id="game-mode-active" hidden>已开启</span>
+            <div id="game-mode" hidden>
+              <div class="switch-row">
+                <span id="game-mode-label">当前以游戏模式运行</span>
+                <button type="button" id="game-mode-action" aria-labelledby="game-mode-label game-mode-action" aria-describedby="game-mode-status">开启</button>
+                <span id="game-mode-active" hidden>已开启</span>
+              </div>
+              <p id="game-mode-status" role="status"></p>
             </div>
-            <p id="game-mode-status" role="status"></p>
           </section>
           <section aria-labelledby="interaction-title">
             <h2 id="interaction-title">交互</h2>
