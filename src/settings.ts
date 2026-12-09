@@ -4,10 +4,27 @@ import { tauri, type MacosInputStatus, type PetPreferences, type PetSettings, ty
 const form = document.querySelector<HTMLFormElement>('#settings')!;
 const fields = document.querySelector<HTMLFieldSetElement>('#settings-fields')!;
 const status = document.querySelector<HTMLParagraphElement>('#settings-status')!;
-const ranges = (['scale', 'opacity'] as const).map((kind) => ({
+
+type RangeKind = 'scale' | 'opacity' | 'sweatRatePerSec' | 'sweatDelayMs';
+const percentFormat = (v: number) => `${v}%`;
+// 毫秒滑块显示成秒，最多一位小数（500ms → 0.5 秒，3000ms → 3 秒）。
+const msFormat = (v: number) => {
+  const sec = v / 1000;
+  return `${Number.isInteger(sec) ? sec : sec.toFixed(1)} 秒`;
+};
+const rateFormat = (v: number) => `${v} 个/秒`;
+const ranges: ReadonlyArray<{ kind: RangeKind; input: HTMLInputElement; output: HTMLOutputElement; format: (v: number) => string }> = ([
+  'scale',
+  'opacity',
+  'sweatRatePerSec',
+  'sweatDelayMs',
+] as const).map((kind: RangeKind) => ({
   kind,
   input: document.querySelector<HTMLInputElement>(`#pet-${kind}`)!,
   output: document.querySelector<HTMLOutputElement>(`#${kind}-value`)!,
+  format: kind === 'scale' || kind === 'opacity' ? percentFormat
+    : kind === 'sweatRatePerSec' ? rateFormat
+    : msFormat,
 }));
 const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
 const gameMode = document.querySelector<HTMLElement>('#game-mode')!;
@@ -42,16 +59,16 @@ function syncAutostartGameModeRow(): void {
   autostartGameModeRow.hidden = !autostartGameModeAvailable || !autostartInput.checked;
 }
 
-function displayPercentage(input: HTMLInputElement, output: HTMLOutputElement): void {
-  const label = `${input.value}%`;
+function displayRange({ input, output, format }: (typeof ranges)[number]): void {
+  const label = format(input.valueAsNumber);
   output.value = label;
   input.setAttribute('aria-valuetext', label);
 }
 
 function displayPreferences(preferences: PetPreferences, autostart: boolean, overFullscreen?: boolean, autostartGameMode?: boolean): void {
-  for (const { kind, input, output } of ranges) {
-    input.value = String(preferences[kind]);
-    displayPercentage(input, output);
+  for (const range of ranges) {
+    range.input.value = String(preferences[range.kind]);
+    displayRange(range);
   }
   deviceDirection.value = String(preferences.devicesFacePet);
   macosOverFullscreen.hidden = overFullscreen === undefined;
@@ -173,6 +190,8 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
       return { kind: 'alwaysOnTop', value: input.checked };
     case 'keyProjection':
       return { kind: 'keyProjection', value: input.checked };
+    case 'sweatWipe':
+      return { kind: 'sweatWipe', value: input.checked };
     case 'autostart':
     case 'overFullscreen':
     case 'autostartGameMode':
@@ -191,11 +210,12 @@ async function savePreference(change: PreferenceChange): Promise<void> {
   }
 }
 
-for (const { kind, input, output } of ranges) {
+for (const range of ranges) {
+  const { kind, input } = range;
   let pending: number | undefined;
   let queued = false;
   input.addEventListener('input', () => {
-    displayPercentage(input, output);
+    displayRange(range);
     pending = input.valueAsNumber;
     if (queued) return;
     queued = true;

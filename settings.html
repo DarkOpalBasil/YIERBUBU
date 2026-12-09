@@ -40,6 +40,29 @@
             <div class="range-limits" aria-hidden="true"><span>10%</span><span>100%</span></div>
           </div>
         </section>
+        <section aria-labelledby="sweat-title">
+          <h2 id="sweat-title">流汗设置</h2>
+          <div class="range-row">
+            <div class="range-heading">
+              <label for="pet-sweatRatePerSec">打字频率</label>
+              <output id="sweatRatePerSec-value" for="pet-sweatRatePerSec" aria-live="off">5 个/秒</output>
+            </div>
+            <input type="range" id="pet-sweatRatePerSec" name="sweatRatePerSec" min="1" max="15" step="1" value="5"
+              aria-valuetext="5 个/秒">
+            <div class="range-limits" aria-hidden="true"><span>1 个/秒</span><span>15 个/秒</span></div>
+          </div>
+          <div class="range-row">
+            <div class="range-heading">
+              <label for="pet-sweatDelayMs">连续时长</label>
+              <output id="sweatDelayMs-value" for="pet-sweatDelayMs" aria-live="off">3 秒</output>
+            </div>
+            <input type="range" id="pet-sweatDelayMs" name="sweatDelayMs" min="500" max="10000" step="100" value="3000"
+              aria-valuetext="3 秒">
+            <div class="range-limits" aria-hidden="true"><span>0.5 秒</span><span>10 秒</span></div>
+          </div>
+          <p class="range-hint">连续打字达到「打字频率」并维持「连续时长」才会皱眉流汗</p>
+          <label class="switch-row">消退时擦汗<input type="checkbox" name="sweatWipe"></label>
+        </section>
         <section aria-labelledby="window-title">
           <h2 id="window-title">窗口</h2>
           <label class="switch-row">始终置顶<input type="checkbox" name="alwaysOnTop"></label>

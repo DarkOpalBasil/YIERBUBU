@@ -14,6 +14,11 @@ export interface PetPreferences {
   alwaysOnTop: boolean;
   keyProjection: boolean;
   devicesFacePet: boolean;
+  // 流汗/皱眉触发参数：每秒按键数阈值 与 连续时长（毫秒）。
+  sweatRatePerSec: number;
+  sweatDelayMs: number;
+  // 消退时是否抬臂擦汗。
+  sweatWipe: boolean;
 }
 
 export type PreferenceChange =

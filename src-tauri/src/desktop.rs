@@ -24,8 +24,10 @@ use crate::pet_input::macos::{self, InputStatus};
 
 const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
+const SWEAT_RATE_RANGE: std::ops::RangeInclusive<u16> = 1..=15;
+const SWEAT_DELAY_RANGE: std::ops::RangeInclusive<u16> = 500..=10000;
 #[cfg(target_os = "macos")]
-const MACOS_SETTINGS_HEIGHT: f64 = 722.0;
+const MACOS_SETTINGS_HEIGHT: f64 = 862.0;
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub enum Character {
@@ -43,6 +45,9 @@ struct Preferences {
     always_on_top: bool,
     key_projection: bool,
     devices_face_pet: bool,
+    sweat_rate_per_sec: u16,
+    sweat_delay_ms: u16,
+    sweat_wipe: bool,
 }
 
 impl Default for Preferences {
@@ -54,6 +59,9 @@ impl Default for Preferences {
             always_on_top: true,
             key_projection: false,
             devices_face_pet: false,
+            sweat_rate_per_sec: 5,
+            sweat_delay_ms: 3000,
+            sweat_wipe: false,
         }
     }
 }
@@ -67,6 +75,9 @@ pub enum PreferenceChange {
     AlwaysOnTop(bool),
     KeyProjection(bool),
     DevicesFacePet(bool),
+    SweatRatePerSec(u16),
+    SweatDelayMs(u16),
+    SweatWipe(bool),
     Autostart(bool),
     #[cfg(windows)]
     AutostartGameMode(bool),
@@ -116,6 +127,12 @@ impl SettingsFile {
         }
         if !OPACITY_RANGE.contains(&saved.preferences.opacity) {
             saved.preferences.opacity = 100;
+        }
+        if !SWEAT_RATE_RANGE.contains(&saved.preferences.sweat_rate_per_sec) {
+            saved.preferences.sweat_rate_per_sec = 5;
+        }
+        if !SWEAT_DELAY_RANGE.contains(&saved.preferences.sweat_delay_ms) {
+            saved.preferences.sweat_delay_ms = 3000;
         }
         Self {
             path,
@@ -337,6 +354,25 @@ pub fn set_pet_preference(
         PreferenceChange::AlwaysOnTop(value) => file.saved.preferences.always_on_top = value,
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
+        PreferenceChange::SweatRatePerSec(value) => {
+            if !SWEAT_RATE_RANGE.contains(&value) {
+                return Err("打字频率需在 1 到 15 个/秒之间".into());
+            }
+            if file.saved.preferences.sweat_rate_per_sec == value {
+                return Ok(());
+            }
+            file.saved.preferences.sweat_rate_per_sec = value;
+        }
+        PreferenceChange::SweatDelayMs(value) => {
+            if !SWEAT_DELAY_RANGE.contains(&value) {
+                return Err("连续时长需在 500 到 10000 毫秒之间".into());
+            }
+            if file.saved.preferences.sweat_delay_ms == value {
+                return Ok(());
+            }
+            file.saved.preferences.sweat_delay_ms = value;
+        }
+        PreferenceChange::SweatWipe(value) => file.saved.preferences.sweat_wipe = value,
         PreferenceChange::Autostart(_) => unreachable!(),
         #[cfg(windows)]
         PreferenceChange::AutostartGameMode(_) => unreachable!(),
@@ -344,7 +380,13 @@ pub fn set_pet_preference(
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
     }
     let preferences = file.saved.preferences;
-    let saved = if matches!(change, PreferenceChange::Scale(_) | PreferenceChange::Opacity(_)) {
+    let saved = if matches!(
+        change,
+        PreferenceChange::Scale(_)
+            | PreferenceChange::Opacity(_)
+            | PreferenceChange::SweatRatePerSec(_)
+            | PreferenceChange::SweatDelayMs(_)
+    ) {
         schedule_settings_save(&app, &mut file);
         Ok(())
     } else {
@@ -360,6 +402,9 @@ pub fn set_pet_preference(
             | PreferenceChange::Opacity(_)
             | PreferenceChange::KeyProjection(_)
             | PreferenceChange::DevicesFacePet(_)
+            | PreferenceChange::SweatRatePerSec(_)
+            | PreferenceChange::SweatDelayMs(_)
+            | PreferenceChange::SweatWipe(_)
     ) {
         window
             .emit("pet-preferences", preferences)

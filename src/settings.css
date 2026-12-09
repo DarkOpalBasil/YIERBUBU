@@ -92,6 +92,13 @@ h2 {
   font-size: 12px;
 }
 
+.range-hint {
+  margin: 2px 0 10px;
+  color: #9b8075;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .choices,
 .switch-row {
   display: flex;
@@ -192,7 +199,7 @@ h2 {
   font-size: 13px;
 }
 
-#game-mode .switch-row { padding: 0 0 6px; }
+#game-mode .switch-row { padding: 10px 0; }
 #game-mode-active { margin: 0; }
 #game-mode-status:empty { margin: 0; }
 

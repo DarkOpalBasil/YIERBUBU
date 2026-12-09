@@ -220,6 +220,14 @@ export function createKeycapProjection(key: KeyPlacement, character: keyof typeo
   return { canvas, center, width, light: palette.primary };
 }
 
+// 键盘底座和面板（含描边）都能挡住画在它们后面的身体。
+export const keyboardSilhouette = new Path2D();
+for (const [y, rim] of [[6, 1.8], [0, 1.6]]) {
+  const outer = new Path2D();
+  outer.roundRect(-rim, y - rim, deckWidth + 2 * rim, deckHeight + 2 * rim, 15 + rim);
+  keyboardSilhouette.addPath(outer, projection);
+}
+
 export function drawKeyboard(
   ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, character: keyof typeof palettes,
   devicesFacePet: boolean,
