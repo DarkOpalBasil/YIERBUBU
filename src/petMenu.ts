@@ -1,5 +1,5 @@
 import './petMenu.css';
-import { tauri, type Character } from './desktopApi';
+import { tauri, type Character, type PetPreferences } from './desktopApi';
 
 const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
 const pause = document.querySelector<HTMLButtonElement>('#pause')!;
@@ -12,12 +12,17 @@ function displayCharacter(character: Character): void {
   }
 }
 
+function applyCharacter(character: Character) {
+  document.documentElement.dataset.character = character;
+}
+
 async function refresh() {
   if (!tauri) return;
   const [paused, character] = await Promise.all([
     tauri.core.invoke<boolean>('pet_menu_paused'),
     tauri.core.invoke<Character>('pet_menu_character'),
   ]);
+  applyCharacter(character);
   pause.textContent = paused ? '恢复键鼠响应' : '暂停键鼠响应';
   pause.dataset.action = paused ? 'resume' : 'pause';
   displayCharacter(character);
@@ -64,5 +69,9 @@ document.addEventListener('keydown', event => {
   items[next].focus();
 });
 document.addEventListener('contextmenu', event => event.preventDefault());
+void tauri?.window.getCurrentWindow().listen<PetPreferences>('pet-preferences', ({ payload }) => {
+  applyCharacter(payload.character);
+}).catch(console.error);
 window.addEventListener('focus', opened);
 if (document.hasFocus()) opened();
+else void refresh().catch(console.error);

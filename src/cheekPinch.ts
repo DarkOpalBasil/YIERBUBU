@@ -569,7 +569,6 @@ export function drawCheekPinchFrame(
   workstation: Workstation,
   character: Character,
   pinch: CheekPinchMotion,
-  reducedMotion = false,
 ): HeadHitArea {
   const { x, y, amount, returning } = pinch;
   const hitArea: HeadHitArea = {
@@ -584,18 +583,18 @@ export function drawCheekPinchFrame(
 
   const p = clamp(amount);
   const returnT = clamp(pinch.returnElapsedMs / 450);
-  const bounce = returning && !reducedMotion
+  const bounce = returning
     ? Math.sin(returnT * Math.PI * 5) * Math.exp(-5 * returnT) * (1 - returnT)
     : 0;
-  const easeAmount = reducedMotion ? p : (returning ? 1 - easeOutBack(1 - p, 1.25) : easeOutCubic(p));
+  const easeAmount = returning ? 1 - easeOutBack(1 - p, 1.25) : easeOutCubic(p);
 
   // 左脸颊为主的大幅软弹拉程（左拉可达 49 单位突出饱满脸颊，上提 31、下拽 22、右挤 12）。
-  const rawBx = (reducedMotion && Math.hypot(x, y) <= 8 ? -52 : x) * 0.5;
-  const rawBy = (reducedMotion && Math.hypot(x, y) <= 8 ? -20 : y) * 0.5;
+  const rawBx = x * 0.5;
+  const rawBy = y * 0.5;
   const pullXBase = rawBx < 0 ? -49 * Math.tanh(-rawBx / 36) : 12 * Math.tanh(rawBx / 24);
   const pullYBase = rawBy < 0 ? -31 * Math.tanh(-rawBy / 30) : 22 * Math.tanh(rawBy / 28);
-  const pullX = pullXBase * easeAmount + (returning && !reducedMotion ? -pinch.returnX * 0.22 * bounce : 0);
-  const pullY = pullYBase * easeAmount + (returning && !reducedMotion ? -pinch.returnY * 0.18 * bounce : 0);
+  const pullX = pullXBase * easeAmount + (returning ? -pinch.returnX * 0.22 * bounce : 0);
+  const pullY = pullYBase * easeAmount + (returning ? -pinch.returnY * 0.18 * bounce : 0);
 
   const warp = createHeadWarp(pullX, pullY, easeAmount);
 

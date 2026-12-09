@@ -16,7 +16,6 @@ const frameStarts = [
 ] as const;
 const restStart = frameStarts[frameStarts.length - 1];
 const makeupEnterMs = 720;
-const stillPoseMs = 1_110;
 const exitBlendMs = 100;
 const exitSpeed = 1.75;
 
@@ -38,9 +37,9 @@ export function makeupNextFrameIn(elapsedMs: number): number {
   return (frameStarts[nextFrameIndex(elapsedMs)] ?? makeupDurationMs) - elapsedMs;
 }
 
-export function makeupPoseAt(elapsedMs: number, reducedMotion: boolean): MakeupPose | null {
+export function makeupPoseAt(elapsedMs: number): MakeupPose | null {
   if (elapsedMs >= makeupDurationMs) return null;
-  return { elapsedMs: reducedMotion ? stillPoseMs : Math.max(0, elapsedMs) };
+  return { elapsedMs: Math.max(0, elapsedMs) };
 }
 
 export function makeupExitPoseAt(from: MakeupPose, elapsedMs: number): MakeupPose | null {

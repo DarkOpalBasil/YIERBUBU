@@ -1,4 +1,4 @@
-import { keyboardDepthAngle } from './keyboard';
+import { defaultKeyboardLayout, keyboardDepthAngle, type KeyboardLayout } from './keyboard';
 
 export interface MousePosition {
   x: number;
@@ -6,6 +6,17 @@ export interface MousePosition {
 }
 
 export const mouseHome: Readonly<MousePosition> = { x: 86, y: 395 };
+
+const mouseHomeXByLayout: Record<KeyboardLayout, number> = {
+  '87': 64,
+  '98': 60,
+  '104': 51,
+  '108': 51,
+};
+
+export function mouseHomeFor(layout: KeyboardLayout = defaultKeyboardLayout): Readonly<MousePosition> {
+  return { x: mouseHomeXByLayout[layout], y: mouseHome.y };
+}
 
 const ink = '#58342c';
 const body = new Path2D(`

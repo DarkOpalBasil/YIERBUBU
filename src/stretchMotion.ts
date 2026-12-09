@@ -39,11 +39,7 @@ function frameAt(character: Character, elapsedMs: number): number {
   return clamp(Math.floor(elapsedMs / frameMs[character]), 0, lastFrame);
 }
 
-export function stretchPoseAt(character: Character, elapsedMs: number, reducedMotion: boolean): StretchPose {
-  if (reducedMotion) {
-    return { chairMs: retreatMs, artwork: { frame: frameAt(character, 360), progress: 1, returning: false } };
-  }
-
+export function stretchPoseAt(character: Character, elapsedMs: number): StretchPose {
   const clipElapsedMs = elapsedMs - stretchEnterMs;
   if (clipElapsedMs <= -enterMs) return { chairMs: clamp(elapsedMs, 0, retreatMs) };
   if (clipElapsedMs < clipMs[character]) {

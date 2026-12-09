@@ -1,6 +1,6 @@
 use std::{fs, io, path::PathBuf, sync::Mutex, time::Duration};
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     OnceLock,
@@ -12,7 +12,7 @@ use tauri::{
     App, AppHandle, Emitter, LogicalSize, Manager, Monitor, PhysicalPosition, State, WebviewWindow,
     WebviewWindowBuilder,
 };
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use tauri::{
     menu::{MenuBuilder, MenuItem},
     tray::TrayIcon,
@@ -26,14 +26,29 @@ const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
 const SWEAT_RATE_RANGE: std::ops::RangeInclusive<u16> = 1..=15;
 const SWEAT_DELAY_RANGE: std::ops::RangeInclusive<u16> = 500..=10000;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+const PASS_THROUGH_POLL_INTERVAL: Duration = Duration::from_millis(50);
 #[cfg(target_os = "macos")]
-const MACOS_SETTINGS_HEIGHT: f64 = 862.0;
+const MACOS_SETTINGS_HEIGHT: f64 = 908.0;
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub enum Character {
     #[default]
     一二,
     布布,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+pub enum KeyboardLayout {
+    #[default]
+    #[serde(rename = "87")]
+    Layout87,
+    #[serde(rename = "98")]
+    Layout98,
+    #[serde(rename = "104")]
+    Layout104,
+    #[serde(rename = "108")]
+    Layout108,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -48,6 +63,7 @@ struct Preferences {
     sweat_rate_per_sec: u16,
     sweat_delay_ms: u16,
     sweat_wipe: bool,
+    keyboard_layout: KeyboardLayout,
 }
 
 impl Default for Preferences {
@@ -62,6 +78,7 @@ impl Default for Preferences {
             sweat_rate_per_sec: 5,
             sweat_delay_ms: 3000,
             sweat_wipe: false,
+            keyboard_layout: KeyboardLayout::default(),
         }
     }
 }
@@ -78,6 +95,7 @@ pub enum PreferenceChange {
     SweatRatePerSec(u16),
     SweatDelayMs(u16),
     SweatWipe(bool),
+    KeyboardLayout(KeyboardLayout),
     Autostart(bool),
     #[cfg(windows)]
     AutostartGameMode(bool),
@@ -96,6 +114,7 @@ struct Position {
 struct SavedSettings {
     preferences: Preferences,
     position: Option<Position>,
+    click_through: bool,
     #[cfg(target_os = "macos")]
     macos_input_paused: bool,
     #[cfg(target_os = "macos")]
@@ -157,16 +176,20 @@ pub struct Desktop {
     file: Mutex<SettingsFile>,
     base_size: LogicalSize<f64>,
     settings_window: Mutex<()>,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     visible: AtomicBool,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     paused: AtomicBool,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     click_through: AtomicBool,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pass_through_hover: Mutex<Option<JoinHandle<()>>>,
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     settings_focused: AtomicBool,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     tray_items: OnceLock<TrayItems>,
+    #[cfg(target_os = "linux")]
+    context_menu: OnceLock<tauri::menu::Menu<tauri::Wry>>,
 }
 
 impl Desktop {
@@ -178,17 +201,38 @@ impl Desktop {
         )
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pub fn input_enabled(&self) -> bool {
         self.visible.load(Ordering::Relaxed)
             && !self.paused.load(Ordering::Relaxed)
             && !self.settings_focused.load(Ordering::Relaxed)
     }
 
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    fn pass_through_active(&self) -> bool {
+        self.click_through.load(Ordering::Relaxed) && self.visible.load(Ordering::Relaxed)
+    }
+
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     fn input_enabled(&self) -> bool {
         true
     }
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn click_through_label(enabled: bool) -> &'static str {
+    if enabled {
+        "关闭鼠标穿透"
+    } else {
+        "开启鼠标穿透"
+    }
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct PassThroughCursor {
+    x: f64,
+    y: f64,
 }
 
 #[derive(Serialize)]
@@ -197,6 +241,8 @@ pub struct PetSettings {
     preferences: Preferences,
     input_enabled: bool,
     autostart: bool,
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pass_through_cursor: Option<PassThroughCursor>,
     #[cfg(windows)]
     game_mode: bool,
     #[cfg(windows)]
@@ -205,10 +251,16 @@ pub struct PetSettings {
     macos_input: InputStatus,
     #[cfg(target_os = "macos")]
     over_fullscreen: bool,
+    #[cfg(target_os = "linux")]
+    linux_input: crate::pet_input::linux::InputStatus,
 }
 
 #[tauri::command]
 pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSettings {
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    let pass_through_cursor = app
+        .get_webview_window("main")
+        .and_then(|window| current_pass_through_cursor(&window, &desktop));
     #[cfg(target_os = "macos")]
     let macos_input = {
         let paused = desktop.file.lock().unwrap().saved.macos_input_paused;
@@ -231,6 +283,8 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
                     false
                 }
             },
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        pass_through_cursor,
         #[cfg(windows)]
         game_mode: crate::game_mode::is_elevated(),
         #[cfg(windows)]
@@ -239,6 +293,11 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
         macos_input,
         #[cfg(target_os = "macos")]
         over_fullscreen,
+        #[cfg(target_os = "linux")]
+        linux_input: app
+            .try_state::<crate::pet_input::linux::PetInput>()
+            .map(|input| input.status())
+            .unwrap_or(crate::pet_input::linux::InputStatus::Unavailable),
     }
 }
 
@@ -373,6 +432,7 @@ pub fn set_pet_preference(
             file.saved.preferences.sweat_delay_ms = value;
         }
         PreferenceChange::SweatWipe(value) => file.saved.preferences.sweat_wipe = value,
+        PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
         PreferenceChange::Autostart(_) => unreachable!(),
         #[cfg(windows)]
         PreferenceChange::AutostartGameMode(_) => unreachable!(),
@@ -405,12 +465,65 @@ pub fn set_pet_preference(
             | PreferenceChange::SweatRatePerSec(_)
             | PreferenceChange::SweatDelayMs(_)
             | PreferenceChange::SweatWipe(_)
+            | PreferenceChange::KeyboardLayout(_)
     ) {
-        window
-            .emit("pet-preferences", preferences)
+        app.emit("pet-preferences", preferences)
             .map_err(|error| error.to_string())?;
     }
     saved.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn start_pet_dragging(window: WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::{
+            Foundation::{HWND, LPARAM, POINT, WPARAM},
+            UI::{
+                Input::KeyboardAndMouse::{
+                    GetAsyncKeyState, ReleaseCapture, VK_LBUTTON, VK_RBUTTON,
+                },
+                WindowsAndMessaging::{
+                    GetCursorPos, GetSystemMetrics, PostMessageW, HTCAPTION, SM_SWAPBUTTON,
+                    WM_NCLBUTTONDOWN,
+                },
+            },
+        };
+        let hwnd = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+        // Bypass tao's `window_state.dragging` lock, which never clears if a quick click
+        // never triggers WM_EXITSIZEMOVE, and pass packed cursor coordinates in LPARAM.
+        window
+            .run_on_main_thread(move || unsafe {
+                let primary_button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 {
+                    VK_RBUTTON
+                } else {
+                    VK_LBUTTON
+                };
+                if GetAsyncKeyState(i32::from(primary_button.0)) >= 0 {
+                    return;
+                }
+                let mut pos = POINT::default();
+                let _ = GetCursorPos(&mut pos);
+                let lparam = LPARAM(
+                    ((pos.x as u16 as usize) | ((pos.y as u16 as usize) << 16)) as isize,
+                );
+                let _ = ReleaseCapture();
+                let _ = PostMessageW(
+                    Some(HWND(hwnd as *mut _)),
+                    WM_NCLBUTTONDOWN,
+                    WPARAM(HTCAPTION as usize),
+                    lparam,
+                );
+            })
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        window.start_dragging().map_err(|error| error.to_string())
+    }
 }
 
 #[tauri::command]
@@ -487,7 +600,7 @@ pub fn with_launch_policy(mut app: App) -> App {
     app
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn set_settings_focus(app: &AppHandle, focused: bool) {
     let desktop = app.state::<Desktop>();
     if desktop.settings_focused.swap(focused, Ordering::Relaxed) != focused {
@@ -507,6 +620,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let file = SettingsFile::load(app.path().app_config_dir()?.join("desktop.json"));
     let initial = file.saved.preferences;
     let position = file.saved.position;
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    let click_through = file.saved.click_through;
     #[cfg(target_os = "macos")]
     let macos_input_paused = file.saved.macos_input_paused;
     #[cfg(target_os = "macos")]
@@ -515,19 +630,27 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         file: Mutex::new(file),
         base_size: LogicalSize::new(config.width, config.height),
         settings_window: Mutex::new(()),
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         visible: AtomicBool::new(true),
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         paused: AtomicBool::new(false),
-        #[cfg(any(windows, target_os = "macos"))]
-        click_through: AtomicBool::new(false),
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        click_through: AtomicBool::new(click_through),
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        pass_through_hover: Mutex::new(None),
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         settings_focused: AtomicBool::new(false),
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         tray_items: OnceLock::new(),
+        #[cfg(target_os = "linux")]
+        context_menu: OnceLock::new(),
     });
 
     let size = app.state::<Desktop>().size(initial.scale);
+    #[cfg(target_os = "linux")]
+    {
+        config.skip_taskbar = true;
+    }
     config.width = size.width;
     config.height = size.height;
     config.always_on_top = initial.always_on_top;
@@ -544,6 +667,18 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         (builder.owner_raw(tray_owner(&tray)?), tray)
     };
     let window = builder.build()?;
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::{BinExt, WidgetExt};
+
+        // GTK falls back to 200×200 if the window's child requests no size.
+        if let Some(content) = window.gtk_window()?.child() {
+            content.set_size_request(1, 1);
+        }
+        if !crate::pet_input::linux::is_wayland() {
+            crate::linux_presentation::install(&window)?;
+        }
+    }
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
         use windows::Win32::Graphics::Dwm::{
@@ -576,6 +711,13 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(tray) = app.tray_by_id("pet-tray") {
         setup_tray(app, &tray)?;
     }
+    #[cfg(target_os = "linux")]
+    {
+        let tray = app.tray_by_id("pet-tray").expect("Linux tray is configured");
+        // Tray menu handlers receive window context-menu events too. Register
+        // just once so toggle actions are not applied twice.
+        setup_tray(app, &tray)?;
+    }
     #[cfg(any(windows, target_os = "macos"))]
     {
         let config = app
@@ -598,7 +740,22 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(target_os = "macos")]
     crate::dock_menu::install(app.handle());
+    #[cfg(target_os = "linux")]
+    app.manage(crate::pet_input::linux::PetInput::start(app.handle().clone()));
     window.show()?;
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    if click_through {
+        if let Err(error) = window.set_ignore_cursor_events(true) {
+            eprintln!("failed to restore click-through: {error}");
+            let desktop = app.state::<Desktop>();
+            desktop.click_through.store(false, Ordering::Relaxed);
+            if let Some(items) = desktop.tray_items.get() {
+                let _ = items.click_through.set_text(click_through_label(false));
+            }
+        } else {
+            sync_pass_through_hover(app.handle());
+        }
+    }
     #[cfg(windows)]
     match crate::pet_input::PetInput::start(app.handle().clone()) {
         Ok(input) => {
@@ -650,6 +807,23 @@ fn reset_position(window: &WebviewWindow, size: LogicalSize<f64>) -> tauri::Resu
 }
 
 fn resize_window(window: &WebviewWindow, size: LogicalSize<f64>) -> tauri::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::GtkWindowExt;
+
+        let handle = window.clone();
+        window.run_on_main_thread(move || match handle.gtk_window() {
+            Ok(native) => {
+                // GTK uses the default size as a floor for non-resizable windows.
+                let width = size.width.round() as i32;
+                let height = size.height.round() as i32;
+                native.set_default_size(width, height);
+                native.resize(width, height);
+            }
+            Err(error) => eprintln!("failed to resize the GTK pet window: {error}"),
+        })?;
+    }
+    #[cfg(not(target_os = "linux"))]
     window.set_size(size)?;
     if let (Ok(Some(monitor)), Ok(position)) = (window.current_monitor(), window.outer_position()) {
         let area = monitor.work_area();
@@ -718,9 +892,9 @@ pub fn focus_existing(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     if let Some(desktop) = app.try_state::<Desktop>() {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if desktop.click_through.load(Ordering::Relaxed) {
             if let Err(error) = run_menu_action(app, MenuAction::DisablePassThrough) {
                 eprintln!("恢复桌宠点击失败: {error}");
@@ -728,7 +902,7 @@ pub fn focus_existing(app: &AppHandle) {
         }
         let _ = set_visible(&window, &desktop, true);
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
@@ -736,6 +910,10 @@ pub fn focus_existing(app: &AppHandle) {
 
 pub fn flush_settings(app: &AppHandle) {
     if let Some(desktop) = app.try_state::<Desktop>() {
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        if let Some(task) = desktop.pass_through_hover.lock().unwrap().take() {
+            task.abort();
+        }
         let mut file = desktop.file.lock().unwrap();
         if file.pending_save.take().is_some() {
             if let Err(error) = file.save() {
@@ -745,20 +923,21 @@ pub fn flush_settings(app: &AppHandle) {
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 struct TrayItems {
     visibility: MenuItem<tauri::Wry>,
     pause: MenuItem<tauri::Wry>,
     click_through: MenuItem<tauri::Wry>,
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
+    let click_through = app.state::<Desktop>().click_through.load(Ordering::Relaxed);
     let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
     let items = TrayItems {
         visibility: item("visibility", "隐藏桌宠")?,
         pause: item("pause-input", "暂停键鼠响应")?,
-        click_through: item("click-through", "开启鼠标穿透")?,
+        click_through: item("click-through", click_through_label(click_through))?,
     };
     let menu = MenuBuilder::new(app)
         .text("settings", "设置…")
@@ -768,32 +947,37 @@ fn setup_tray(app: &App, tray: &TrayIcon) -> tauri::Result<()> {
         .separator()
         .text("quit", "退出")
         .build()?;
+    #[cfg(target_os = "linux")]
+    let _ = app.state::<Desktop>().context_menu.set(menu.clone());
     tray.set_menu(Some(menu))?;
     let _ = app.state::<Desktop>().tray_items.set(items);
-    tray.on_menu_event(|app, event| {
-        let desktop = app.state::<Desktop>();
-        let action = match event.id().as_ref() {
-            "settings" => MenuAction::Settings,
-            "visibility" if desktop.visible.load(Ordering::Relaxed) => MenuAction::Hide,
-            "visibility" => MenuAction::Show,
-            "pause-input" if desktop.paused.load(Ordering::Relaxed) => MenuAction::Resume,
-            "pause-input" => MenuAction::Pause,
-            "click-through" if desktop.click_through.load(Ordering::Relaxed) => {
-                MenuAction::DisablePassThrough
-            }
-            "click-through" => MenuAction::EnablePassThrough,
-            "reset-position" => MenuAction::Reset,
-            "quit" => MenuAction::Quit,
-            _ => return,
-        };
-        if let Err(error) = run_menu_action(app, action) {
-            eprintln!("failed to apply tray action: {error}");
-        }
-    });
+    tray.on_menu_event(handle_menu_event);
     Ok(())
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn handle_menu_event(app: &AppHandle, event: tauri::menu::MenuEvent) {
+    let desktop = app.state::<Desktop>();
+    let action = match event.id().as_ref() {
+        "settings" => MenuAction::Settings,
+        "visibility" if desktop.visible.load(Ordering::Relaxed) => MenuAction::Hide,
+        "visibility" => MenuAction::Show,
+        "pause-input" if desktop.paused.load(Ordering::Relaxed) => MenuAction::Resume,
+        "pause-input" => MenuAction::Pause,
+        "click-through" if desktop.click_through.load(Ordering::Relaxed) => {
+            MenuAction::DisablePassThrough
+        }
+        "click-through" => MenuAction::EnablePassThrough,
+        "reset-position" => MenuAction::Reset,
+        "quit" => MenuAction::Quit,
+        _ => return,
+    };
+    if let Err(error) = run_menu_action(app, action) {
+        eprintln!("failed to apply menu action: {error}");
+    }
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> tauri::Result<()> {
     let was_visible = desktop.visible.swap(visible, Ordering::Relaxed);
     if visible {
@@ -802,11 +986,15 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
         if !was_visible {
             let _ = window.emit("pet-show", ());
         }
+        if desktop.click_through.load(Ordering::Relaxed) {
+            let _ = window.set_ignore_cursor_events(true);
+        }
     } else {
         window.hide()?;
     }
+    sync_pass_through_hover(window.app_handle());
     let _ = window.emit("pet-input-enabled", desktop.input_enabled());
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     if let Some(items) = desktop.tray_items.get() {
         items.visibility.set_text(if visible {
             "隐藏桌宠"
@@ -817,7 +1005,7 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
     Ok(())
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MenuAction {
@@ -833,7 +1021,7 @@ pub enum MenuAction {
     Quit,
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String> {
     if matches!(action, MenuAction::Quit) {
         static EXITING: AtomicBool = AtomicBool::new(false);
@@ -873,7 +1061,7 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 let paused = matches!(action, MenuAction::Pause);
                 desktop.paused.store(paused, Ordering::Relaxed);
                 let _ = window.emit("pet-input-enabled", desktop.input_enabled());
-                #[cfg(any(windows, target_os = "macos"))]
+                #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                 if let Some(items) = desktop.tray_items.get() {
                     items.pause.set_text(if paused {
                         "恢复键鼠响应"
@@ -886,13 +1074,21 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 let enabled = matches!(action, MenuAction::EnablePassThrough);
                 window.set_ignore_cursor_events(enabled)?;
                 desktop.click_through.store(enabled, Ordering::Relaxed);
-                #[cfg(any(windows, target_os = "macos"))]
                 if let Some(items) = desktop.tray_items.get() {
-                    items.click_through.set_text(if enabled {
-                        "关闭鼠标穿透"
-                    } else {
-                        "开启鼠标穿透"
-                    })?;
+                    items.click_through.set_text(click_through_label(enabled))?;
+                }
+                sync_pass_through_hover(app);
+                let mut file = desktop.file.lock().unwrap();
+                let previous = file.saved.click_through;
+                if previous != enabled {
+                    file.saved.click_through = enabled;
+                    if let Err(error) = file.save() {
+                        file.saved.click_through = previous;
+                        return Err(error.into());
+                    }
+                    if let Some(task) = file.pending_save.take() {
+                        task.abort();
+                    }
                 }
             }
             MenuAction::Reset => {
@@ -987,25 +1183,57 @@ fn fit_menu_axis(anchor: f64, size: f64, start: f64, span: f64) -> f64 {
     origin.clamp(start, (end - size).max(start))
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 #[tauri::command]
 pub async fn open_pet_menu(app: AppHandle) -> Result<(), String> {
     open_pet_settings(app).await
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub fn open_pet_menu(window: WebviewWindow, x: f64, y: f64) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("请从桌宠打开菜单".into());
+    }
+    let desktop = window.state::<Desktop>();
+    // Retain the GTK menu in application state after this command returns.
+    // Sharing it with the tray also keeps toggle labels consistent.
+    let menu = desktop.context_menu.get().ok_or("找不到桌宠菜单")?;
+    window
+        .popup_menu_at(menu, tauri::LogicalPosition::new(x, y))
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PetMenuState {
+    paused: bool,
+    character: Character,
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[tauri::command]
+pub fn pet_menu_state(desktop: State<'_, Desktop>) -> PetMenuState {
+    PetMenuState {
+        paused: desktop.paused.load(Ordering::Relaxed),
+        character: desktop.file.lock().unwrap().saved.preferences.character,
+    }
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[tauri::command]
 pub fn pet_menu_paused(desktop: State<'_, Desktop>) -> bool {
     desktop.paused.load(Ordering::Relaxed)
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[tauri::command]
 pub fn pet_menu_character(desktop: State<'_, Desktop>) -> Character {
     desktop.file.lock().unwrap().saved.preferences.character
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[tauri::command]
 pub fn hide_pet_window(window: WebviewWindow, desktop: State<'_, Desktop>) -> Result<(), String> {
     if window.label() != "main" {
@@ -1014,7 +1242,7 @@ pub fn hide_pet_window(window: WebviewWindow, desktop: State<'_, Desktop>) -> Re
     set_visible(&window, &desktop, false).map_err(|e| e.to_string())
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 #[tauri::command]
 pub fn close_pet_menu(window: WebviewWindow, action: Option<MenuAction>) -> Result<(), String> {
     if window.label() != "pet-menu" {
@@ -1025,4 +1253,141 @@ pub fn close_pet_menu(window: WebviewWindow, action: Option<MenuAction>) -> Resu
         run_menu_action(window.app_handle(), action)?;
     }
     Ok(())
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn normalize_pass_through_cursor(
+    cursor_x: f64,
+    cursor_y: f64,
+    origin_x: f64,
+    origin_y: f64,
+    width: f64,
+    height: f64,
+) -> Option<PassThroughCursor> {
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let x = (cursor_x - origin_x) / width;
+    let y = (cursor_y - origin_y) / height;
+    ((0.0..1.0).contains(&x) && (0.0..1.0).contains(&y)).then_some(PassThroughCursor { x, y })
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn current_pass_through_cursor(
+    window: &WebviewWindow,
+    desktop: &Desktop,
+) -> Option<PassThroughCursor> {
+    if !desktop.pass_through_active() {
+        return None;
+    }
+    #[cfg(target_os = "linux")]
+    if crate::pet_input::linux::is_wayland() {
+        return None;
+    }
+    let cursor = window.cursor_position().ok()?;
+    let origin = window.inner_position().ok()?;
+    let size = window.inner_size().ok()?;
+    #[cfg(target_os = "macos")]
+    let (cursor_x, cursor_y, origin_x, origin_y, width, height) = {
+        let window_scale = window.scale_factor().ok()?;
+        let cursor_scale = window
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .map(|monitor| monitor.scale_factor())
+            .unwrap_or(window_scale);
+        let cursor = cursor.to_logical::<f64>(cursor_scale);
+        let origin = origin.to_logical::<f64>(window_scale);
+        let size = size.to_logical::<f64>(window_scale);
+        (cursor.x, cursor.y, origin.x, origin.y, size.width, size.height)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (cursor_x, cursor_y, origin_x, origin_y, width, height) = (
+        cursor.x,
+        cursor.y,
+        f64::from(origin.x),
+        f64::from(origin.y),
+        f64::from(size.width),
+        f64::from(size.height),
+    );
+    normalize_pass_through_cursor(cursor_x, cursor_y, origin_x, origin_y, width, height)
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+fn sync_pass_through_hover(app: &AppHandle) {
+    let Some(desktop) = app.try_state::<Desktop>() else {
+        return;
+    };
+    let mut watcher = desktop.pass_through_hover.lock().unwrap();
+    if !desktop.pass_through_active() {
+        if let Some(task) = watcher.take() {
+            task.abort();
+        }
+        drop(watcher);
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.emit("pet-pass-through-cursor", Option::<PassThroughCursor>::None);
+        }
+        return;
+    }
+    if watcher.is_some() {
+        return;
+    }
+    let handle = app.clone();
+    *watcher = Some(async_runtime::spawn(async move {
+        let mut last = None;
+        loop {
+            let Some(desktop) = handle.try_state::<Desktop>() else {
+                break;
+            };
+            let Some(window) = handle.get_webview_window("main") else {
+                break;
+            };
+            let next = current_pass_through_cursor(&window, &desktop);
+            if next != last {
+                last = next;
+                let _ = window.emit("pet-pass-through-cursor", next);
+            }
+            tokio::time::sleep(PASS_THROUGH_POLL_INTERVAL).await;
+        }
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_settings_defaults_and_round_trips_click_through() {
+        let legacy: SavedSettings = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.click_through);
+
+        let saved = SavedSettings {
+            click_through: true,
+            ..Default::default()
+        };
+        let encoded = serde_json::to_vec(&saved).unwrap();
+        let decoded: SavedSettings = serde_json::from_slice(&encoded).unwrap();
+        assert!(decoded.click_through);
+    }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn normalizes_pass_through_cursor_within_window_bounds() {
+        assert_eq!(
+            normalize_pass_through_cursor(150.0, 250.0, 100.0, 200.0, 200.0, 100.0),
+            Some(PassThroughCursor { x: 0.25, y: 0.5 })
+        );
+        assert_eq!(
+            normalize_pass_through_cursor(99.9, 250.0, 100.0, 200.0, 200.0, 100.0),
+            None
+        );
+        assert_eq!(
+            normalize_pass_through_cursor(300.0, 250.0, 100.0, 200.0, 200.0, 100.0),
+            None
+        );
+        assert_eq!(
+            normalize_pass_through_cursor(150.0, 250.0, 100.0, 200.0, 0.0, 100.0),
+            None
+        );
+    }
 }

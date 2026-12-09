@@ -1,6 +1,9 @@
 import './style.css';
-import { keyboardSilhouette, keyAtPoint, keyForCode, keyPoint, keyPosition, type KeyPlacement } from './keyboard';
-import { mouseGripPoint, mouseHome, type MousePosition } from './mouse';
+import {
+  defaultKeyboardLayout, isKeyboardLayout, isMainTypingKey, keyAtPoint, keyForCode, keyHand, keyPoint, keyPosition,
+  keyboardSilhouetteFor, type KeyboardLayout, type KeyPlacement,
+} from './keyboard';
+import { mouseGripPoint, mouseHomeFor, type MousePosition } from './mouse';
 import { drawBearScene, drawSceneChair, scene, type Character, type HeadHitArea, type HeadRubMotion, type PawMotion } from './bearScene';
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs } from './fishing';
 import { fishingChairMotion, fishingEnterMs, fishingHandoff } from './fishingChairMotion';
@@ -13,7 +16,7 @@ import {
 import { characterSwitchMs, drawCharacterSwitch, switchSpritesReady } from './characterSwitch';
 import { drawEntrance, drawFarewellText, entranceMs } from './entrance';
 import { drawExit, exitMs, redrawWhenExitLoads } from './exit';
-import { drawStretchFrame, stretchFramesReady } from './stretch';
+import { drawStretchFrame } from './stretch';
 import { stretchChairMotion, stretchDurationMs } from './stretchMotion';
 import { whistleDurationMs } from './whistle';
 import { drawMakeupFrame } from './makeup';
@@ -21,13 +24,16 @@ import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
 import { drawCheekPinchFrame, type CheekPinchMotion } from './cheekPinch';
 import { wipeDurationMs } from './wipeSweat';
-import { showKeyProjection } from './keyProjection';
-import { tauri, type PetPreferences, type PetSettings } from './desktopApi';
+import {
+  addCanvasKeyProjection, drawCanvasKeyProjections, showKeyProjection, type CanvasKeyProjection,
+} from './keyProjection';
+import { tauri, type PassThroughCursor, type PetPreferences, type PetSettings } from './desktopApi';
 
 const contactProgress = 0.75;
 const minTapProgress = 0.94;
 const changeKeySeconds = 0.06;
 const mouseIdleDelayMs = 350;
+const typingIdleDelayMs = 450;
 const keyReleaseForMouse = 0.38;
 const headRubRadius = 78;
 const windowDragThreshold = 4;
@@ -61,6 +67,8 @@ function applySweatSettings(prefs: {
 const fishingExitMs = 1_340;
 const fishingCycleStartMs = fishingEnterMs * fishingHandoff;
 const fishingEntryOffsetMs = 62;
+const passThroughHoverOpacity = 50;
+const passThroughHoverRecheckMs = 100;
 
 type PetAction =
   | { kind: 'key' | 'backgroundKey'; code: string; down: boolean }
@@ -76,6 +84,7 @@ interface KeyMotion {
   holds: number;
   progress: number;
   completingTap: boolean;
+  expandedMousePaw: boolean;
 }
 
 interface HandTarget {
@@ -112,7 +121,7 @@ type LongIdleKind = 'fishing' | 'phone';
 const shortIdleActions = {
   tea: { durationMs: teaDurationMs, weight: 2 },
   boba: { durationMs: bobaDurationMs, weight: 2 },
-  stretch: { durationMs: stretchDurationMs, weight: 2, ready: stretchFramesReady },
+  stretch: { durationMs: stretchDurationMs, weight: 2 },
   whistle: { durationMs: whistleDurationMs, weight: 1 },
   makeup: {
     durationMs: makeupDurationMs, weight: 2, nextFrameIn: makeupNextFrameIn,
@@ -228,12 +237,16 @@ function pressDepthAt(progress: number): number {
   return Math.max(0, (progress - contactProgress) / (1 - contactProgress));
 }
 
-function keyTarget(motion: KeyMotion | null, devicesFacePet: boolean): HandTarget | null {
+function keyTarget(motion: KeyMotion | null, devicesFacePet: boolean, keyboardLayout: KeyboardLayout): HandTarget | null {
   if (!motion) return null;
   const depth = pressDepthAt(motion.progress);
   return {
     id: motion.key,
-    pose: { aim: keyPoint(motion.key, depth, devicesFacePet), swing: Math.min(1, motion.progress / contactProgress), pressDepth: depth },
+    pose: {
+      aim: keyPoint(motion.key, depth, devicesFacePet, keyboardLayout),
+      swing: Math.min(1, motion.progress / contactProgress),
+      pressDepth: depth,
+    },
   };
 }
 
@@ -285,17 +298,77 @@ async function startBearScene(
   const header = characters.closest('header')!;
   const stage = canvas.closest<HTMLDivElement>('.scene-stage')!;
   const projectionControl = document.querySelector<HTMLInputElement>('#pet-key-projection')!;
+  const layoutControl = document.querySelector<HTMLSelectElement>('#pet-keyboard-layout');
   const projectionLayer = document.querySelector<HTMLDivElement>('#key-projections')!;
+  const canvasProjections: CanvasKeyProjection[] = [];
   let inputEnabled = true;
+  const displayContext = ctx;
+  let frameBuffer: HTMLCanvasElement | undefined;
+  let baseOpacity = 100;
+  let sceneOpacity = 100;
+  let passThroughCursor: PassThroughCursor | null = null;
+  let passThroughHovered = false;
+  let lastHoverCheckAt = -Infinity;
+  let exitStartedAt: number | null = null;
+  let nativeFrameEnabled = true;
+  let nativeFrameVisible = false;
+  let nativeFrameTimer: number | undefined;
+  let nativeFramePending = false;
+  let nativeFrameDirty = false;
   let projectionEnabled = projectionControl.checked;
   const depths = new Map<KeyPlacement, number>();
-  const mouse = { ...mouseHome };
-  const workstation = { pressDepths: depths, mouse, devicesFacePet: false };
+  const initialLayout: KeyboardLayout = layoutControl && isKeyboardLayout(layoutControl.value)
+    ? layoutControl.value : defaultKeyboardLayout;
+  const mouse = { ...mouseHomeFor(initialLayout) };
+  const workstation = { pressDepths: depths, mouse, devicesFacePet: false, keyboardLayout: initialLayout };
   let character = syncCharacter();
 
-  function setSceneOpacity(percentage: number): void {
+  function applySceneOpacity(): void {
+    const percentage = passThroughHovered && exitStartedAt === null
+      ? Math.min(baseOpacity, passThroughHoverOpacity)
+      : baseOpacity;
+    if (sceneOpacity !== percentage) {
+      sceneOpacity = percentage;
+      queueNativeFrame();
+    }
     const opacity = String(percentage / 100);
     if (stage.style.opacity !== opacity) stage.style.opacity = opacity;
+  }
+
+  function setBaseOpacity(percentage: number): void {
+    baseOpacity = percentage;
+    applySceneOpacity();
+  }
+
+  function startPetDragging(): void {
+    if (!tauri) return;
+    void tauri.core.invoke('start_pet_dragging').catch((error: unknown) => {
+      console.error('拖动桌宠窗口失败', error);
+    });
+  }
+
+  function isCursorOnCharacter(cursor: PassThroughCursor): boolean {
+    if (canvas.width <= 0 || canvas.height <= 0) return false;
+    const x = Math.min(canvas.width - 1, Math.max(0, Math.floor(cursor.x * canvas.width)));
+    const y = Math.min(canvas.height - 1, Math.max(0, Math.floor(cursor.y * canvas.height)));
+    return ctx.getImageData(x, y, 1, 1).data[3] > 0;
+  }
+
+  function syncPassThroughHover(force = false): void {
+    if (!passThroughCursor || exitStartedAt !== null) {
+      lastHoverCheckAt = -Infinity;
+      if (!passThroughHovered) return;
+      passThroughHovered = false;
+      applySceneOpacity();
+      return;
+    }
+    const now = performance.now();
+    if (!force && now - lastHoverCheckAt < passThroughHoverRecheckMs) return;
+    lastHoverCheckAt = now;
+    const hovered = isCursorOnCharacter(passThroughCursor);
+    if (passThroughHovered === hovered) return;
+    passThroughHovered = hovered;
+    applySceneOpacity();
   }
 
   if (tauri) {
@@ -303,10 +376,24 @@ async function startBearScene(
     try {
       const settings = await core.invoke<PetSettings>('get_pet_settings');
       inputEnabled = settings.inputEnabled;
+      if (settings.linuxInput !== undefined && settings.linuxInput !== 'wayland') {
+        const buffer = document.createElement('canvas');
+        const drawingContext = buffer.getContext('2d');
+        if (drawingContext) {
+          frameBuffer = buffer;
+          ctx = drawingContext;
+          displayContext.globalCompositeOperation = 'copy';
+        }
+      }
       character = settings.preferences.character;
       projectionEnabled = settings.preferences.keyProjection;
       workstation.devicesFacePet = settings.preferences.devicesFacePet;
-      setSceneOpacity(settings.preferences.opacity);
+      passThroughCursor = settings.passThroughCursor ?? null;
+      if (isKeyboardLayout(settings.preferences.keyboardLayout)) {
+        workstation.keyboardLayout = settings.preferences.keyboardLayout;
+        Object.assign(mouse, mouseHomeFor(workstation.keyboardLayout));
+      }
+      setBaseOpacity(settings.preferences.opacity);
       applySweatSettings(settings.preferences);
     } catch (error) {
       console.error('读取桌宠设置失败', error);
@@ -322,15 +409,16 @@ async function startBearScene(
     });
   } else {
     projectionControl.addEventListener('change', () => setProjectionEnabled(projectionControl.checked));
+    layoutControl?.addEventListener('change', () => {
+      if (isKeyboardLayout(layoutControl.value)) setKeyboardLayout(layoutControl.value);
+    });
     characters.addEventListener('change', () => selectCharacter(syncCharacter()));
   }
 
   let selectedCharacter = character;
   let characterSwitch: { to: Character; startedAt: number } | null = null;
   let gazeKey: KeyPlacement | undefined;
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let entranceStartedAt: number | null = reducedMotion.matches || document.hidden ? null : performance.now();
-  let exitStartedAt: number | null = null;
+  let entranceStartedAt: number | null = document.hidden ? null : performance.now();
   let hideStartedAt: number | null = null;
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
@@ -352,6 +440,10 @@ async function startBearScene(
   } | null = null;
   let holdTimer: number | undefined;
   let characterTaps = 0;
+  let leftMainUntil = -Infinity;
+  let rightMainUntil = -Infinity;
+  let typingIdleTimer: number | undefined;
+  let typingLean = 0;
   let frameId: number | null = null;
   let previousTime = 0;
   // 打字频率：保留最近按键时间戳（滚动窗口内计数即“每秒按键数”）。
@@ -373,16 +465,39 @@ async function startBearScene(
   let idleTimerAt = Infinity;
   let fishingFrameVisible = false;
 
+  function clearKeyProjections(): void {
+    if (canvasProjections.length) {
+      canvasProjections.length = 0;
+      queueMicrotask(render);
+    }
+    projectionLayer.replaceChildren();
+  }
+
   function setProjectionEnabled(enabled: boolean): void {
     projectionEnabled = enabled;
-    if (!enabled) projectionLayer.replaceChildren();
+    if (!enabled) clearKeyProjections();
+  }
+
+  function setKeyboardLayout(next: KeyboardLayout): void {
+    if (workstation.keyboardLayout === next) return;
+    const prevHome = mouseHomeFor(workstation.keyboardLayout);
+    const nextHome = mouseHomeFor(next);
+    workstation.keyboardLayout = next;
+    mouse.x = Math.max(nextHome.x - 10, Math.min(nextHome.x + 10, mouse.x + (nextHome.x - prevHome.x)));
+    inputs.clear();
+    motions.clear();
+    depths.clear();
+    gazeKey = undefined;
+    finishKeyTap(false);
+    clearKeyProjections();
+    if (left.target === 'mouse') left.from = null;
+    else updateHand(left, null, 0);
+    updateHand(right, null, 0);
+    clearTypingIdle();
+    scheduleMotion();
   }
 
   function fishingMotionAt(now: number): FishingMotion | null {
-    if (reducedMotion.matches) {
-      if (idleExit?.kind === 'fishing') idleExit = null;
-      return activeIdle?.kind === 'fishing' ? { elapsedMs: fishingEnterMs, amount: 1 } : null;
-    }
     if (activeIdle?.kind === 'fishing') {
       const elapsedMs = now - activeIdle.startedAt;
       return { elapsedMs, amount: Math.min(1, elapsedMs / fishingEnterMs) };
@@ -402,14 +517,8 @@ async function startBearScene(
   }
 
   function currentDeskIdleAt(now: number): DeskIdlePose | null {
-    if (reducedMotion.matches) {
-      if (idleExit?.kind === 'desk') idleExit = null;
-      return activeIdle && activeIdle.kind !== 'fishing'
-        ? deskIdlePoseAt(activeIdle.kind, deskIdleEnterMs[activeIdle.kind], true, character)
-        : null;
-    }
     if (activeIdle && activeIdle.kind !== 'fishing') {
-      return deskIdlePoseAt(activeIdle.kind, now - activeIdle.startedAt, false, character);
+      return deskIdlePoseAt(activeIdle.kind, now - activeIdle.startedAt, character);
     }
     if (idleExit?.kind === 'desk') {
       const pose = deskIdleExitPoseAt(idleExit.from, now - idleExit.at);
@@ -452,7 +561,7 @@ async function startBearScene(
       : idleDurationMs(kind) + idleEnterDuration(kind);
     lockedIdle = locked ? { startedAt: now, durationMs } : null;
     pendingSleep = false;
-    projectionLayer.replaceChildren();
+    clearKeyProjections();
     updateSceneLabel();
     status.textContent = `${character}${idleDescriptions[kind]}`;
   }
@@ -469,12 +578,10 @@ async function startBearScene(
     lockedIdle = null;
     const elapsedMs = now - activeIdle.startedAt;
     if (isShortIdle(activeIdle.kind)) lastShortIdleEndedAt = now;
-    if (reducedMotion.matches) {
-      idleExit = null;
-    } else if (activeIdle.kind === 'fishing') {
+    if (activeIdle.kind === 'fishing') {
       idleExit = { kind: 'fishing', at: now, elapsedMs };
     } else {
-      const from = deskIdlePoseAt(activeIdle.kind, elapsedMs, false, character);
+      const from = deskIdlePoseAt(activeIdle.kind, elapsedMs, character);
       idleExit = from ? { kind: 'desk', at: now, from } : null;
     }
     const previousText = `${character}${idleDescriptions[activeIdle.kind]}`;
@@ -509,10 +616,6 @@ async function startBearScene(
         endLockedIdle(now);
         return;
       }
-      if (reducedMotion.matches) {
-        armIdleTimer(now, remaining);
-        return;
-      }
       const elapsed = now - activeIdle.startedAt;
       const enterMs = idleEnterDuration(activeIdle.kind);
       const frameWait = elapsed < enterMs
@@ -529,11 +632,6 @@ async function startBearScene(
       if (remaining <= 0) {
         beginIdleExit(now);
         scheduleMotion();
-        if (reducedMotion.matches) scheduleIdleTick(now);
-        return;
-      }
-      if (reducedMotion.matches) {
-        armIdleTimer(now, remaining);
         return;
       }
       if ('nextFrameIn' in action) {
@@ -554,11 +652,6 @@ async function startBearScene(
       return;
     }
 
-    if (reducedMotion.matches) {
-      if (Number.isFinite(deepSleepRemaining)) armIdleTimer(now, deepSleepRemaining);
-      return;
-    }
-
     const elapsed = now - activeIdle.startedAt;
     const enterMs = idleEnterDuration(activeIdle.kind);
     if (elapsed < enterMs) scheduleMotion();
@@ -571,7 +664,62 @@ async function startBearScene(
   }
 
   function render(): void {
+    drawFrame();
+    syncPassThroughHover();
+    if (frameBuffer) {
+      if (canvasProjections.length) {
+        ctx.save();
+        ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
+        drawCanvasKeyProjections(ctx, canvasProjections, performance.now());
+        ctx.restore();
+      }
+      // Replace the entire visible bitmap, including transparent pixels.
+      displayContext.drawImage(frameBuffer, 0, 0);
+      queueNativeFrame();
+    }
+  }
+
+  function queueNativeFrame(): void {
+    if (!tauri || !frameBuffer || !nativeFrameEnabled) return;
+    nativeFrameDirty = true;
+    if (nativeFrameTimer !== undefined || nativeFramePending) return;
+
+    nativeFrameTimer = window.setTimeout(() => {
+      nativeFrameTimer = undefined;
+      void sendNativeFrame();
+    }, 1000 / 30);
+  }
+
+  async function sendNativeFrame(): Promise<void> {
+    if (!tauri || !frameBuffer || !nativeFrameDirty) return;
+    nativeFrameDirty = false;
+    nativeFramePending = true;
+    try {
+      const { width, height } = frameBuffer;
+      const rgba = ctx.getImageData(0, 0, width, height).data;
+      const packet = new Uint8Array(9 + rgba.length);
+      const header = new DataView(packet.buffer);
+      header.setUint32(0, width, true);
+      header.setUint32(4, height, true);
+      header.setUint8(8, sceneOpacity);
+      packet.set(rgba, 9);
+      await tauri.core.invoke('present_pet_frame', packet.buffer);
+      nativeFrameVisible = true;
+    } catch (error) {
+      nativeFrameEnabled = false;
+      console.error('呈现桌宠帧失败', error);
+      if (nativeFrameVisible) {
+        void tauri.core.invoke('present_pet_frame', new ArrayBuffer(0)).catch(console.error);
+      }
+    } finally {
+      nativeFramePending = false;
+      if (nativeFrameDirty) queueNativeFrame();
+    }
+  }
+
+  function drawFrame(): void {
     const now = performance.now();
+    if (frameBuffer) ctx.reset?.();
     ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
     ctx.clearRect(0, 0, scene.width, scene.height);
     if (exitStartedAt !== null) {
@@ -611,10 +759,9 @@ async function startBearScene(
     updateCharacterSwitch(now);
     // 停手后先保持满汗/满眉 sweatHoldMs，再进入消退阶段：淡出平滑降透明度，擦汗抬臂抹掉汗滴。
     const sinceLastPress = sweat ? now - sweat.lastPressAt : 0;
-    const wipeActive = !!sweat && sweatWipeEnabled && !reducedMotion.matches && sinceLastPress >= sweatHoldMs;
+    const wipeActive = !!sweat && sweatWipeEnabled && sinceLastPress >= sweatHoldMs;
     const fadeProgress = sweat
-      ? (reducedMotion.matches ? 1
-        : Math.min(1, Math.max(0, (sinceLastPress - sweatHoldMs) / sweatFadeMs)))
+      ? Math.min(1, Math.max(0, (sinceLastPress - sweatHoldMs) / sweatFadeMs))
       : 0;
     // 擦汗进度从消退阶段起点开始推进。
     const wipeProgress = wipeActive
@@ -628,7 +775,7 @@ async function startBearScene(
     const browIntensity = Math.min(1, Math.max(0, (now - (sweat?.startedAt ?? now)) / typingBrowRampMs))
       * (1 - smoothStep(browRelaxProgress));
     const sweatMotion = sweat && {
-      elapsedMs: reducedMotion.matches ? 750 : now - sweat.startedAt,
+      elapsedMs: now - sweat.startedAt,
       opacity: sweatOpacity,
       browAlpha: browIntensity,
       wipe: wipeActive ? wipeProgress : undefined,
@@ -650,7 +797,7 @@ async function startBearScene(
     }
     if (cheekPinch.amount > 0) {
       fishingFrameVisible = false;
-      headHitArea = drawCheekPinchFrame(ctx, workstation, character, cheekPinch, reducedMotion.matches);
+      headHitArea = drawCheekPinchFrame(ctx, workstation, character, cheekPinch);
       return;
     }
     fishingFrameVisible = amount >= fishingHandoff;
@@ -668,14 +815,13 @@ async function startBearScene(
     }
     if (!fishing || amount === 0) {
       headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing, headRub, sweatMotion,
-        undefined, 1, deskIdle);
+        undefined, 1, deskIdle, false, undefined, typingLean);
       return;
     }
 
     if (fishingFrameVisible) {
       const entryTime = fishingEntryFrame * fishingFrameMs;
-      const elapsed = reducedMotion.matches ? 0
-        : entryTime + fishingEntryOffsetMs + Math.max(0, fishing.elapsedMs - fishingCycleStartMs);
+      const elapsed = entryTime + fishingEntryOffsetMs + Math.max(0, fishing.elapsedMs - fishingCycleStartMs);
       const titleOpacity = smoothStep((amount - 0.82) / 0.18);
       drawSceneChair(ctx, character, { swivel: 1 });
       headHitArea = drawFishingFrame(ctx, character, elapsed, titleOpacity);
@@ -690,7 +836,7 @@ async function startBearScene(
       return;
     }
     headHitArea = drawBearScene(ctx, left.pose, right.pose, workstation, character, facing,
-      headRub, sweatMotion, fishingChairMotion(amount));
+      headRub, sweatMotion, fishingChairMotion(amount), 1, null, false, undefined, typingLean);
   }
 
   function syncCharacter(): Character {
@@ -707,7 +853,7 @@ async function startBearScene(
     canvas.setAttribute('aria-label', label);
   }
 
-  // 出场动画只在这里结束：播完、切换角色、窗口隐藏或开启「减少动态效果」时。
+  // 出场动画只在这里结束：播完、切换角色或窗口隐藏时。
   function endEntrance(now = performance.now()): void {
     if (entranceStartedAt === null) return;
     entranceStartedAt = null;
@@ -718,8 +864,7 @@ async function startBearScene(
   function updateCharacterSwitch(now: number): void {
     if (!characterSwitch && selectedCharacter === character) return;
 
-    const animateSwitch = !reducedMotion.matches && switchSpritesReady();
-    if (!animateSwitch) {
+    if (!switchSpritesReady()) {
       characterSwitch = null;
       idleExit = null;
       character = selectedCharacter;
@@ -804,7 +949,7 @@ async function startBearScene(
     finishKeyTap(false);
     canvas.classList.remove('head-rub-hover');
     selectedCharacter = next;
-    projectionLayer.replaceChildren();
+    clearKeyProjections();
     render();
     if (characterSwitch) scheduleMotion();
   }
@@ -816,6 +961,13 @@ async function startBearScene(
     const height = Math.max(1, Math.round(box.height * scale));
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
+    if (frameBuffer) {
+      if (frameBuffer.width !== width) frameBuffer.width = width;
+      if (frameBuffer.height !== height) frameBuffer.height = height;
+      // Assigning canvas width or height resets the display context state.
+      displayContext.globalCompositeOperation = 'copy';
+    }
+    lastHoverCheckAt = -Infinity;
     render();
   }
 
@@ -823,7 +975,7 @@ async function startBearScene(
     let target: KeyMotion | null = null;
     // 右爪在画面左侧。交给鼠标后，按键剩余的回弹不再抢回这只爪。
     for (const motion of motions.values()) {
-      if (keyPosition(motion.key, workstation.devicesFacePet).hand !== 'left') continue;
+      if (keyHand(motion.key, workstation.devicesFacePet, motion.expandedMousePaw) !== 'left') continue;
       const finishingRelease = !mouseActive && left.target === motion.key;
       if (motion.holds > 0 || motion.completingTap || motion.progress > keyReleaseForMouse || finishingRelease) {
         target = motion;
@@ -833,15 +985,16 @@ async function startBearScene(
   }
 
   function updateScene(seconds: number, immediate = false): boolean {
-    const { devicesFacePet } = workstation;
+    const { devicesFacePet, keyboardLayout } = workstation;
     const mouseActive = mouseIdleTimer !== undefined;
-    let leftTarget = keyTarget(keyForMousePaw(mouseActive), devicesFacePet);
+    const leftKeyMotion = keyForMousePaw(mouseActive);
+    let leftTarget = keyTarget(leftKeyMotion, devicesFacePet, keyboardLayout);
     let rightTarget: KeyMotion | null = null;
     let activeKey: KeyPlacement | undefined;
     depths.clear();
     for (const [key, motion] of motions) {
       // 顺序按最近一次按下更新。每只爪优先照顾自己这侧最后按的键。
-      if (keyPosition(key, devicesFacePet).hand === 'right') rightTarget = motion;
+      if (keyHand(key, devicesFacePet, motion.expandedMousePaw) === 'right') rightTarget = motion;
       if (motion.holds > 0 || motion.completingTap) activeKey = key;
       const depth = pressDepthAt(motion.progress);
       if (depth > 0) depths.set(key, depth);
@@ -859,7 +1012,17 @@ async function startBearScene(
       }
     }
     const leftMoving = updateHand(left, leftTarget, seconds);
-    const rightMoving = updateHand(right, keyTarget(rightTarget, devicesFacePet), seconds);
+    const rightMoving = updateHand(right, keyTarget(rightTarget, devicesFacePet, keyboardLayout), seconds);
+    let typingGoal = 0;
+    if (!mouseActive && !headRubGesture && !cheekPinchGesture) {
+      const now = performance.now();
+      const leftMain = leftKeyMotion ? isMainTypingKey(leftKeyMotion.key) : leftMainUntil > now;
+      const rightMain = rightTarget ? isMainTypingKey(rightTarget.key) : rightMainUntil > now;
+      if (leftMain && rightMain) typingGoal = 1;
+    }
+    const typingBlend = immediate ? 1 : 1 - Math.exp(-(typingGoal > typingLean ? 12 : 8) * seconds);
+    typingLean = approach(typingLean, typingGoal, typingBlend, 0.004);
+    const typingMoving = typingLean !== typingGoal;
     const rubX = headRubGesture?.offset.x ?? 0;
     const rubY = headRubGesture?.offset.y ?? 0;
     const rubAmount = headRubGesture ? 1 : 0;
@@ -890,7 +1053,7 @@ async function startBearScene(
     const pinchMoving = cheekPinch.x !== pinchX || cheekPinch.y !== pinchY || cheekPinch.amount !== pinchAmount
       || (cheekPinch.returning && cheekPinch.returnElapsedMs < 450);
     render();
-    return leftMoving || rightMoving || mouseMoving || headMoving || pinchMoving;
+    return leftMoving || rightMoving || mouseMoving || typingMoving || headMoving || pinchMoving;
   }
 
   function animate(time: number): void {
@@ -914,7 +1077,7 @@ async function startBearScene(
     const handsMoving = updateScene(seconds);
     const idleEntering = !document.hidden && activeIdle !== null
       && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
-    if (keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || hideStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
+    if (canvasProjections.length || keysMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || hideStartedAt !== null || (exitStartedAt !== null && performance.now() - exitStartedAt < exitMs)) {
       frameId = requestAnimationFrame(animate);
     }
     else {
@@ -927,24 +1090,47 @@ async function startBearScene(
     if (frameId !== null) cancelAnimationFrame(frameId);
     frameId = null;
     previousTime = 0;
-    if (reducedMotion.matches) endEntrance();
-    for (const [key, motion] of motions) {
-      motion.completingTap = false;
-      motion.progress = motion.holds > 0 ? 1 : 0;
-      if (motion.progress === 0) motions.delete(key);
+    updateScene(0, true);
+    const idleEntering = !document.hidden && activeIdle !== null
+      && performance.now() - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
+    if (canvasProjections.length || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null) {
+      scheduleMotion();
     }
-    updateScene(changeKeySeconds, true);
-    if (!reducedMotion.matches && (sweat || idleExit || pendingSleep || characterSwitch || entranceStartedAt !== null || exitStartedAt !== null)) scheduleMotion();
   }
 
   function scheduleMotion(): void {
-    if (reducedMotion.matches) finishMotion();
-    else if (frameId === null) frameId = requestAnimationFrame(animate);
+    if (frameId === null) frameId = requestAnimationFrame(animate);
   }
 
   function updateInput(motion: KeyMotion): void {
     status.textContent = `${character}${motion.holds > 0 ? '按下' : '松开'} ${motion.key.label} 键`;
     scheduleMotion();
+  }
+
+  function clearTypingIdle(): void {
+    window.clearTimeout(typingIdleTimer);
+    typingIdleTimer = undefined;
+    leftMainUntil = -Infinity;
+    rightMainUntil = -Infinity;
+  }
+
+  function noteHandKey(key: KeyPlacement, expandedMousePaw: boolean): void {
+    const now = performance.now();
+    const until = isMainTypingKey(key) && mouseIdleTimer === undefined ? now + typingIdleDelayMs : -Infinity;
+    if (keyHand(key, workstation.devicesFacePet, expandedMousePaw) === 'left') leftMainUntil = until;
+    else rightMainUntil = until;
+    window.clearTimeout(typingIdleTimer);
+    typingIdleTimer = undefined;
+    const nextExpiry = Math.min(
+      leftMainUntil > now ? leftMainUntil : Infinity,
+      rightMainUntil > now ? rightMainUntil : Infinity,
+    );
+    if (Number.isFinite(nextExpiry)) {
+      typingIdleTimer = window.setTimeout(() => {
+        typingIdleTimer = undefined;
+        scheduleMotion();
+      }, Math.ceil(nextExpiry - now));
+    }
   }
 
   function clearSweat(): void {
@@ -981,17 +1167,23 @@ async function startBearScene(
   function hold(source: string, key: KeyPlacement, fromKeyboard = false): void {
     if (inputs.has(source)) return;
     if (fromKeyboard) recordKeyPress();
-    const motion = motions.get(key) ?? { key, holds: 0, progress: 0, completingTap: false };
+    const motion = motions.get(key) ?? { key, holds: 0, progress: 0, completingTap: false, expandedMousePaw: false };
     inputs.set(source, motion);
     if (motion.holds++ > 0) {
       if (fromKeyboard) scheduleMotion();
       return;
     }
+    motion.expandedMousePaw = mouseIdleTimer === undefined;
     motion.completingTap = true;
+    noteHandKey(key, motion.expandedMousePaw);
     motions.delete(key);
     motions.set(key, motion);
     if (projectionEnabled && !fishingFrameVisible && !characterSwitch && entranceStartedAt === null) {
-      showKeyProjection(projectionLayer, key, character, workstation.devicesFacePet);
+      if (frameBuffer && nativeFrameEnabled) {
+        addCanvasKeyProjection(canvasProjections, key, character, workstation.devicesFacePet, workstation.keyboardLayout);
+      } else {
+        showKeyProjection(projectionLayer, key, character, workstation.devicesFacePet, workstation.keyboardLayout);
+      }
     }
     updateInput(motion);
   }
@@ -1000,7 +1192,10 @@ async function startBearScene(
     const motion = inputs.get(source);
     if (!motion) return;
     inputs.delete(source);
-    if (--motion.holds === 0) updateInput(motion);
+    if (--motion.holds === 0) {
+      noteHandKey(motion.key, motion.expandedMousePaw);
+      updateInput(motion);
+    }
   }
 
   function preserveBrowserShortcut(event: KeyboardEvent): boolean {
@@ -1032,7 +1227,7 @@ async function startBearScene(
     recordActivity();
     if (event.target instanceof Element && header.contains(event.target)
       && (event.code === 'Space' || event.code === 'Enter' || event.code.startsWith('Arrow'))) return;
-    const key = keyForCode(event.code);
+    const key = keyForCode(event.code, workstation.keyboardLayout);
     if (!key) return;
     if (!preserveBrowserShortcut(event)) event.preventDefault();
     if (!event.repeat) hold(`key:${event.code}`, key, true);
@@ -1055,12 +1250,15 @@ async function startBearScene(
 
   function moveMouse(deltaX: number, deltaY: number): void {
     if (headRubGesture || cheekPinchGesture) return;
+    clearTypingIdle();
     if (!keyForMousePaw(true)) {
-      // 换算桌面上的相对位移，在键盘左侧给鼠标留一小块活动范围。
-      const dx = deltaX * scene.width / Math.max(1, canvas.clientWidth) * 0.18;
-      const dy = deltaY * scene.height / Math.max(1, canvas.clientHeight) * 0.18;
-      mouse.x = Math.max(mouseHome.x - 10, Math.min(mouseHome.x + 10, mouse.x + dx));
-      mouse.y = Math.max(mouseHome.y - 12, Math.min(mouseHome.y + 12, mouse.y + dy));
+      // 换算桌面上的相对位移，在键盘左侧给鼠标留一小块活动范围；键鼠反向时轨迹同步旋转 180°。
+      const home = mouseHomeFor(workstation.keyboardLayout);
+      const direction = workstation.devicesFacePet ? -1 : 1;
+      const dx = direction * deltaX * scene.width / Math.max(1, canvas.clientWidth) * 0.18;
+      const dy = direction * deltaY * scene.height / Math.max(1, canvas.clientHeight) * 0.18;
+      mouse.x = Math.max(home.x - 10, Math.min(home.x + 10, mouse.x + dx));
+      mouse.y = Math.max(home.y - 12, Math.min(home.y + 12, mouse.y + dy));
     }
     window.clearTimeout(mouseIdleTimer);
     mouseIdleTimer = window.setTimeout(() => {
@@ -1077,7 +1275,7 @@ async function startBearScene(
       else if (characterPress.gesture) beginHeldGesture();
       else {
         cancelCharacterPress();
-        void petWindow?.startDragging();
+        startPetDragging();
         return;
       }
     }
@@ -1119,7 +1317,7 @@ async function startBearScene(
         finishKeyTap(false);
       } else if (movedPastTap(event, pendingKeyTap.start)) {
         finishKeyTap(false);
-        void petWindow?.startDragging();
+        startPetDragging();
       }
       return;
     }
@@ -1165,7 +1363,7 @@ async function startBearScene(
     if (!body) return false;
     ctx.save();
     ctx.resetTransform();
-    const occluded = ctx.isPointInPath(keyboardSilhouette, point.x, point.y);
+    const occluded = ctx.isPointInPath(keyboardSilhouetteFor(workstation.keyboardLayout), point.x, point.y);
     ctx.restore();
     return body.paths.some((path, i) => (!occluded || i >= (body.behindKeyboard ?? 0))
       && hitTestHead(path, point, body.transform));
@@ -1281,12 +1479,12 @@ async function startBearScene(
       return;
     }
     if (!inputEnabled) {
-      if (event.isPrimary) void petWindow?.startDragging();
+      if (event.isPrimary) startPetDragging();
       return;
     }
     const point = scenePoint(event);
     const key = fishingFrameVisible || characterSwitch || entranceStartedAt !== null
-      ? undefined : keyAtPoint(point.x, point.y, workstation.devicesFacePet);
+      ? undefined : keyAtPoint(point.x, point.y, workstation.devicesFacePet, workstation.keyboardLayout);
     if (event.isPrimary && isOnCharacter(point)) {
       const gesture = event.pointerType !== 'mouse' ? null : !activeIdle && !idleExit && isOnCheek(point)
         ? 'cheek' : isOnHead(point) ? 'head' : null;
@@ -1297,7 +1495,7 @@ async function startBearScene(
     }
     characterTaps = 0;
     if (!key) {
-      if (petWindow && event.isPrimary) void petWindow.startDragging();
+      if (petWindow && event.isPrimary) startPetDragging();
       return;
     }
     canvas.setPointerCapture(event.pointerId);
@@ -1346,6 +1544,7 @@ async function startBearScene(
     lastKeyPressAt = -Infinity;
     keyTimes.length = 0;
     clearSweat();
+    clearTypingIdle();
     if (cancelGestures) {
       cancelCharacterPress();
       stopCheekPinch();
@@ -1373,24 +1572,35 @@ async function startBearScene(
         updateSceneLabel();
       }
       resetInput();
-      projectionLayer.replaceChildren();
+      clearKeyProjections();
     });
     void petWindow.listen<PetPreferences>('pet-preferences', ({ payload }) => {
-      setSceneOpacity(payload.opacity);
+      setBaseOpacity(payload.opacity);
       applySweatSettings(payload);
       if (workstation.devicesFacePet !== payload.devicesFacePet) {
         workstation.devicesFacePet = payload.devicesFacePet;
+        const home = mouseHomeFor(workstation.keyboardLayout);
+        mouse.x = 2 * home.x - mouse.x;
+        mouse.y = 2 * home.y - mouse.y;
         finishKeyTap(false);
-        projectionLayer.replaceChildren();
+        clearKeyProjections();
         if (left.target === 'mouse') left.from = null;
         else updateHand(left, null, 0);
         updateHand(right, null, 0);
+        clearTypingIdle();
         scheduleMotion();
+      }
+      if (isKeyboardLayout(payload.keyboardLayout)) {
+        setKeyboardLayout(payload.keyboardLayout);
       }
       setProjectionEnabled(payload.keyProjection);
       selectCharacter(payload.character);
     });
     void petWindow.listen('pet-random-action', () => playRandomAction());
+    void petWindow.listen<PassThroughCursor | null>('pet-pass-through-cursor', ({ payload }) => {
+      passThroughCursor = payload;
+      syncPassThroughHover(true);
+    });
     void petWindow.listen<PetAction>('pet-input', ({ payload }) => {
       if (payload.kind === 'reset') nativeMouse = false;
       if (!inputEnabled || lockedIdle || document.hidden || exitStartedAt !== null) return;
@@ -1406,7 +1616,7 @@ async function startBearScene(
           // 松开前可能已经把焦点切回桌宠。
           release(source);
         } else if (payload.kind === 'backgroundKey' || !document.hasFocus()) {
-          const key = keyForCode(payload.code);
+          const key = keyForCode(payload.code, workstation.keyboardLayout);
           if (key) hold(source, key, true);
         }
       }
@@ -1419,7 +1629,7 @@ async function startBearScene(
       stopCheekPinch(true);
       resetInput();
       projectionLayer.replaceChildren();
-      entranceStartedAt = reducedMotion.matches ? null : performance.now();
+      entranceStartedAt = performance.now();
       updateSceneLabel();
       scheduleMotion();
     });
@@ -1430,13 +1640,6 @@ async function startBearScene(
       stopCheekPinch(true);
       resetInput();
       projectionLayer.replaceChildren();
-      // 减少动态效果时不播倒放，直接隐藏窗口。
-      if (reducedMotion.matches) {
-        void tauri?.core.invoke('hide_pet_window').catch((error: unknown) => {
-          console.error('隐藏桌宠失败', error);
-        });
-        return;
-      }
       hideStartedAt = performance.now();
       updateSceneLabel();
       scheduleMotion();
@@ -1447,8 +1650,9 @@ async function startBearScene(
       wakeFromIdle();
       stopCheekPinch(true);
       resetInput();
-      projectionLayer.replaceChildren();
+      clearKeyProjections();
       exitStartedAt = performance.now();
+      syncPassThroughHover();
       updateSceneLabel();
       scheduleMotion();
     });
@@ -1459,14 +1663,9 @@ async function startBearScene(
       endEntrance();
       stopCheekPinch(true);
       resetInput();
-      projectionLayer.replaceChildren();
+      clearKeyProjections();
     }
     updateIdleScene();
-  });
-  reducedMotion.addEventListener('change', () => {
-    projectionLayer.replaceChildren();
-    finishMotion();
-    if (activeIdle !== null || pendingSleep) updateIdleScene();
   });
   new ResizeObserver(resizeCanvas).observe(canvas);
   window.addEventListener('resize', resizeCanvas);

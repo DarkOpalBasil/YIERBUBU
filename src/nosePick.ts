@@ -67,7 +67,6 @@ function scratchPoseAt(elapsedMs: number): NosePickPose {
   };
 }
 
-const stillPose = scratchPoseAt(0);
 const lastScratchPose = scratchPoseAt(scratchDurationMs);
 
 function lowerPose(from: NosePickPose, progress: number): NosePickPose {
@@ -84,9 +83,8 @@ function lowerPose(from: NosePickPose, progress: number): NosePickPose {
   };
 }
 
-export function nosePickPoseAt(elapsedMs: number, reducedMotion: boolean): NosePickPose | null {
+export function nosePickPoseAt(elapsedMs: number): NosePickPose | null {
   if (elapsedMs >= nosePickDurationMs) return null;
-  if (reducedMotion) return stillPose;
   if (elapsedMs <= liftStartMs || elapsedMs >= lowerEndMs) return null;
   if (elapsedMs < liftEndMs) {
     const progress = (elapsedMs - liftStartMs) / (liftEndMs - liftStartMs);

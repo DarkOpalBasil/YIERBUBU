@@ -158,27 +158,7 @@ const rightForearmStroke = new Path2D(`
   C 103 170 122 170 144 170
 `);
 
-function phonePoseAt(elapsedMs: number, reducedMotion: boolean): PhonePose {
-  if (reducedMotion) {
-    return {
-      hunch: 1,
-      headExtraX: 0,
-      headExtraY: 0,
-      headExtraRot: 0,
-      headSquash: 0,
-      phoneLift: 1,
-      phoneTiltExtra: 0,
-      pawBlend: 1,
-      gazeX: -1.4,
-      gazeY: 5.2,
-      browAlpha: 1,
-      sweatBeat: 1,
-      sweatOpacity: 1,
-      shockAlpha: 0,
-      thumbShift: 0,
-    };
-  }
-
+function phonePoseAt(elapsedMs: number): PhonePose {
   if (elapsedMs < phoneEnterMs) {
     const p = clamp(elapsedMs / phoneEnterMs, 0, 1);
     const peekL = bell(p, 0.02, 0.14, 0.27);
@@ -308,26 +288,7 @@ function phoneExitPoseAt(exitElapsedMs: number, from: PhonePose): PhonePose | nu
   };
 }
 
-function sleepPoseAt(elapsedMs: number, reducedMotion: boolean): SleepPose {
-  if (reducedMotion) {
-    return {
-      sleepPose: 1,
-      pawFold: 1,
-      headDx: -2.5,
-      headDy: 7.2,
-      headRot: -0.14,
-      headSquashX: 1.01,
-      headSquashY: 0.99,
-      eyeOpen: 0,
-      sleepMouth: 1,
-      mouthScale: 1,
-      gazeY: 4,
-      zzzTime: 600,
-      zzzFade: 1,
-      shockAlpha: 0,
-    };
-  }
-
+function sleepPoseAt(elapsedMs: number): SleepPose {
   if (elapsedMs < sleepEnterMs) {
     const p = clamp(elapsedMs / sleepEnterMs, 0, 1);
     const nod1 = bell(p, 0.04, 0.28, 0.45);
@@ -440,24 +401,7 @@ function sleepExitPoseAt(exitElapsedMs: number, from: SleepPose): SleepPose | nu
   };
 }
 
-function teaPoseAt(elapsedMs: number, reducedMotion: boolean): TeaPose {
-  if (reducedMotion) {
-    return {
-      armReach: 1,
-      mugLift: 1,
-      sip: 0,
-      headDx: 0,
-      headDy: 1.5,
-      headRot: 0,
-      eyeDash: 1,
-      mouthMode: 'happy',
-      mouthBlend: 1,
-      mistAlpha: 0,
-      mistPhase: 0,
-      breathPuff: 0,
-    };
-  }
-
+function teaPoseAt(elapsedMs: number): TeaPose {
   if (elapsedMs < teaEnterMs) {
     const p = clamp(elapsedMs / teaEnterMs, 0, 1);
     const armReach = easeInOutCubic(p / 0.85);
@@ -573,27 +517,7 @@ function teaExitPoseAt(exitElapsedMs: number, from: TeaPose): TeaPose | null {
   };
 }
 
-function bobaPoseAt(elapsedMs: number, reducedMotion: boolean): BobaPose {
-  if (reducedMotion) {
-    return {
-      armReach: 1,
-      cupLift: 1,
-      suck: 0.5,
-      blink: 0,
-      mouthLatch: 1,
-      headDx: 0,
-      headDy: 0.5,
-      headRot: -0.01,
-      headSquashX: 0.99,
-      headSquashY: 1.01,
-      slosh: 0,
-      pearlFloat: 0,
-      textAlpha: 1,
-      textScale: 1,
-      textStep: 0,
-    };
-  }
-
+function bobaPoseAt(elapsedMs: number): BobaPose {
   if (elapsedMs < bobaEnterMs) {
     const p = elapsedMs / bobaEnterMs;
     const armReach = easeInOutCubic(p / 0.78);
@@ -701,24 +625,24 @@ function bobaExitPoseAt(exitElapsedMs: number, from: BobaPose): BobaPose | null 
   };
 }
 
-export function deskIdlePoseAt(kind: DeskIdleKind, elapsedMs: number, reducedMotion: boolean, character: Character): DeskIdlePose | null {
-  if (kind === 'phone') return { kind: 'phone', pose: phonePoseAt(elapsedMs, reducedMotion) };
-  if (kind === 'tea') return { kind: 'tea', pose: teaPoseAt(elapsedMs, reducedMotion) };
-  if (kind === 'boba') return { kind: 'boba', pose: bobaPoseAt(elapsedMs, reducedMotion) };
-  if (kind === 'stretch') return { kind: 'stretch', pose: stretchPoseAt(character, elapsedMs, reducedMotion) };
+export function deskIdlePoseAt(kind: DeskIdleKind, elapsedMs: number, character: Character): DeskIdlePose | null {
+  if (kind === 'phone') return { kind: 'phone', pose: phonePoseAt(elapsedMs) };
+  if (kind === 'tea') return { kind: 'tea', pose: teaPoseAt(elapsedMs) };
+  if (kind === 'boba') return { kind: 'boba', pose: bobaPoseAt(elapsedMs) };
+  if (kind === 'stretch') return { kind: 'stretch', pose: stretchPoseAt(character, elapsedMs) };
   if (kind === 'whistle') {
-    const pose = whistlePoseAt(elapsedMs, reducedMotion);
+    const pose = whistlePoseAt(elapsedMs);
     return pose ? { kind: 'whistle', pose } : null;
   }
   if (kind === 'makeup') {
-    const pose = character === '一二' ? makeupPoseAt(elapsedMs, reducedMotion) : null;
+    const pose = character === '一二' ? makeupPoseAt(elapsedMs) : null;
     return pose ? { kind: 'makeup', pose } : null;
   }
   if (kind === 'nosePick') {
-    const pose = character === '布布' ? nosePickPoseAt(elapsedMs, reducedMotion) : null;
+    const pose = character === '布布' ? nosePickPoseAt(elapsedMs) : null;
     return pose ? { kind: 'nosePick', pose } : null;
   }
-  return { kind: 'sleep', pose: sleepPoseAt(elapsedMs, reducedMotion) };
+  return { kind: 'sleep', pose: sleepPoseAt(elapsedMs) };
 }
 
 export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): DeskIdlePose | null {

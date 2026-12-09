@@ -147,7 +147,7 @@ h2 {
   accent-color: #70493d;
 }
 
-#device-direction {
+.switch-row select {
   min-width: 92px;
   padding: 4px 8px;
   border: 1px solid #e3d4cd;
@@ -158,12 +158,12 @@ h2 {
 }
 
 @supports (appearance: base-select) {
-  #device-direction,
-  #device-direction::picker(select) {
+  .switch-row select,
+  .switch-row select::picker(select) {
     appearance: base-select;
   }
 
-  #device-direction::picker(select) {
+  .switch-row select::picker(select) {
     margin-block: 4px;
     border: 1px solid #e3d4cd;
     border-radius: 7px;
@@ -171,12 +171,12 @@ h2 {
     color: #432c25;
   }
 
-  #device-direction option {
+  .switch-row select option {
     padding: 4px 8px;
   }
 
-  #device-direction option:hover,
-  #device-direction option:focus-visible {
+  .switch-row select option:hover,
+  .switch-row select option:focus-visible {
     background: #f3e8e0;
   }
 }
@@ -192,6 +192,7 @@ h2 {
 }
 
 #macos-input-status,
+#linux-input-status,
 #game-mode-active,
 #game-mode-status {
   margin: 0 0 8px;

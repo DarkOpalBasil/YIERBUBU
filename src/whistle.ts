@@ -5,7 +5,6 @@ const frameMs = 80;
 const relaxMs = 330;
 const wakeMs = 260;
 const noteRise = 13;
-const staticFrame = 4;
 const whistleInk = '#4a251f';
 const noteColor = '#fee15a';
 
@@ -60,16 +59,7 @@ function headOffsetAt(frame: number): number {
   return headOffsetFrames.has(frame) ? 0.48 : 0;
 }
 
-export function whistlePoseAt(elapsedMs: number, reducedMotion: boolean): WhistlePose | null {
-  if (reducedMotion) {
-    return {
-      frame: staticFrame,
-      tick: staticFrame,
-      amount: 1,
-      headRise: -2 + headOffsetAt(staticFrame),
-      note: { opacity: 1, lift: 0 },
-    };
-  }
+export function whistlePoseAt(elapsedMs: number): WhistlePose | null {
   if (elapsedMs <= 0 || elapsedMs >= whistleDurationMs) return null;
 
   const clipMs = elapsedMs - whistleEnterMs;

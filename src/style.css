@@ -72,11 +72,21 @@ h1 {
   outline-offset: 2px;
 }
 
-.projection-setting {
+.projection-setting,
+.layout-setting {
   display: flex;
   align-items: center;
   gap: 6px;
   white-space: nowrap;
+}
+
+.layout-setting select {
+  padding: 4px 8px;
+  border: 1px solid #cdbfb4;
+  border-radius: 8px;
+  background: #fffdfa;
+  color: inherit;
+  font: inherit;
 }
 
 .scene-header input[type="checkbox"] {
@@ -154,6 +164,10 @@ h1 {
   height: 100%;
   max-width: none;
   overflow: hidden;
+}
+
+.desktop-pet .scene-stage {
+  transition: opacity 120ms ease-out;
 }
 
 .desktop-pet #bear-scene {
@@ -290,22 +304,5 @@ h1 {
 @keyframes key-projection-flash {
   0% { opacity: .95; }
   45% { opacity: .8; }
-  100% { opacity: 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .key-projection-beam,
-  .key-projection-origin::after {
-    display: none;
-  }
-
-  .projected-keycap {
-    transform: translate(-50%, calc(-50% - var(--key-rise))) scale(var(--keycap-scale));
-    animation: key-projection-still 650ms ease-out both;
-  }
-}
-
-@keyframes key-projection-still {
-  0%, 72% { opacity: .68; }
   100% { opacity: 0; }
 }

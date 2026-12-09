@@ -10,7 +10,7 @@
     <img src="https://img.shields.io/badge/Version-v0.1.0-f28ba6?style=flat-square" alt="Version v0.1.0" />
     <img src="https://img.shields.io/badge/Tauri-v2%20%2B%20Rust-c98660?style=flat-square&logo=tauri&logoColor=fff" alt="Tauri v2 + Rust" />
     <img src="https://img.shields.io/badge/Frontend-TypeScript%20%2B%20Canvas%202D-583a2e?style=flat-square&logo=typescript&logoColor=fff" alt="TypeScript + Canvas 2D" />
-    <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%2010%2F11%20%7C%20Web%20%E9%A2%84%E8%A7%88-818cf8?style=flat-square" alt="Platform macOS, Windows & Web" />
+    <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%2010%2F11%20%7C%20Ubuntu%20Xorg%20%7C%20Web%20%E9%A2%84%E8%A7%88-818cf8?style=flat-square" alt="Platform macOS, Windows, Ubuntu Xorg & Web" />
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-22c55e?style=flat-square" alt="MIT License" /></a>
   </p>
 
@@ -24,6 +24,8 @@
 </div>
 
 <br />
+
+Ubuntu 22.04 / 24.04 移植已加入 Linux 输入监听、托盘菜单和 `.deb` 打包配置，仍待 Ubuntu 实机验收。发布包以 **Ubuntu 22.04 amd64** 为构建基线，CI 会检查同一安装包在 22.04 / 24.04 上的安装和动态库依赖。完整键鼠同步以 **Ubuntu on Xorg（X11）** 会话为目标；Wayland 下仅响应桌宠窗口内的键鼠，窗口置顶和位置恢复可能受限。安装、构建和验收步骤见 [Ubuntu 22.04 指南](docs/ubuntu-22.04.md)和[完整 Ubuntu 指南](docs/ubuntu-24.04.md)。
 
 <a id="demos"></a>
 
@@ -94,7 +96,7 @@
 - **✨ 3D 透视按键投影（默认关闭）**：开启后敲击键帽会沿原透视向上放大并伴随立体光柱淡出——**一二**为键帽同款粉光，**布布**为清爽白光。
 - **🫶 治愈揉头、捏脸 & 自由拖拽**：左键按住头顶移动即可揉头（脑袋随方向软弹摇摆并眯眼享受），按住左侧脸颊可触发对方伸爪捏脸互动，拖动身体或键盘自由摆放窗口位置，轻点键帽也能直接敲键。
 - **🐟 9 种生态待机彩蛋 + 仪式感出入场**：覆盖喝热茶、喝珍珠奶茶、伸懒腰、吹口哨、一二补妆、布布抠鼻屎、转椅摸鱼、放风玩手机、深夜趴桌打瞌睡，以及开机「粗现」与退出「蹬桌下班」专属演出。
-- **🪶 轻量原生体验 & 无障碍适配**：透明无边框、不占任务栏、多屏位置记忆、防越界缩放，并自动尊重系统 `prefers-reduced-motion` 减弱动态效果设置。
+- **🪶 轻量原生体验**：透明无边框、不占任务栏、多屏位置记忆、防越界缩放，不受系统「动画效果 / 减少动态效果」开关限制。
 
 ---
 
@@ -111,10 +113,10 @@
 | **左键拖动身体或键盘** | 自由移动透明桌宠窗口，自动记住跨屏位置 |
 | **轻点桌宠键帽** | 直接触发对应键帽敲击与按键投影 |
 | **全局敲键盘 / 移鼠标 / 滚轮** | 后台应用正常接收输入，桌宠实时同步敲键、握鼠与唤醒待机 |
-| **右键点击角色（Windows / macOS）** | 打开快捷菜单，可进入设置、隐藏桌宠、暂停键鼠响应、开启鼠标穿透、重置位置或退出 |
+| **右键点击角色（Windows / macOS / Linux）** | 打开快捷菜单，可进入设置、隐藏桌宠、暂停键鼠响应、开启鼠标穿透、重置位置或退出 |
 | **右键点击 macOS 程序坞中的桌宠图标** | 打开设置、显示已隐藏的桌宠、关闭鼠标穿透或重置位置 |
 | **桌宠已隐藏或开启穿透时点按 macOS 程序坞图标** | 重新显示桌宠并恢复鼠标点击 |
-| **右键点击 Windows 托盘图标 / 点击 macOS 菜单栏图标** | 呼出托盘快捷菜单（设置、显示/隐藏、暂停、穿透、重置、退出） |
+| **右键点击 Windows 托盘图标 / 点击 macOS 菜单栏或 Linux 托盘图标** | 呼出托盘快捷菜单（设置、显示/隐藏、暂停、穿透、重置、退出） |
 
 > macOS 开启「在全屏应用上方显示」后，程序坞图标会隐藏，以上程序坞操作请改用菜单栏图标。
 
@@ -160,7 +162,7 @@
 </table>
 
 > [!NOTE]
-> **本地隐私与配置持久化**：其他窗口获得焦点时，所有键盘与鼠标输入仍由前台应用正常接收，桌宠仅在本机内存中使用动作事件驱动画面动画，不记录也不上传任何输入内容。所有偏好设置与窗口坐标自动保存在 Windows `%APPDATA%\local.yierbubu.app\desktop.json` 或 macOS `~/Library/Application Support/local.yierbubu.desktop/desktop.json`。
+> **本地隐私与配置持久化**：其他窗口获得焦点时，所有键盘与鼠标输入仍由前台应用正常接收，桌宠仅在本机内存中使用动作事件驱动画面动画，不记录也不上传任何输入内容。所有偏好设置与窗口坐标自动保存在 Windows `%APPDATA%\local.yierbubu.app\desktop.json` 或 macOS `~/Library/Application Support/local.yierbubu.desktop/desktop.json`，或 Linux `~/.config/local.yierbubu.app/desktop.json`。
 
 ---
 
@@ -169,6 +171,8 @@
 ## 🛠️ 本地运行与打包安装
 
 前置环境：**Node.js 18+**、**Rust (`cargo`)**（仅桌面端构建需要；纯浏览器预览只需 Node.js）。
+
+Ubuntu 22.04 / 24.04 推荐 Node.js 22，并需先安装 WebKitGTK 4.1 等系统依赖；22.04 请启用 Universe 软件源并更新软件包索引。完整命令见 [Ubuntu 指南](docs/ubuntu-24.04.md)。
 
 ```bash
 # 1. 安装依赖
@@ -225,6 +229,18 @@ src-tauri/target/release/bundle/nsis/YIERBUBU_<版本>_x64-setup.exe
 - 如需校验前端 TypeScript 与 Vite 产物，可单独执行 `npm run build`。
 
 </details>
+
+### 打包 Ubuntu 22.04 / 24.04 安装包
+
+需要兼容两个版本时，在 Ubuntu 22.04 中执行；在 24.04 上构建的包不保证能在 22.04 运行。Windows 生成的 `.exe` 不能用于 Ubuntu。
+
+```bash
+npm ci
+npm run tauri:build -- --bundles deb -- --locked
+sudo apt install ./src-tauri/target/release/bundle/deb/*.deb
+```
+
+安装后从应用列表启动 **YIERBUBU**，或执行 `yierbubu`。Linux 配置默认保存在 `~/.config/local.yierbubu.app/desktop.json`（可由 `XDG_CONFIG_HOME` 改变）。Ubuntu 构建工作流会在 22.04 上运行输入解码测试、Xvfb 原始按键事件测试并生成 `.deb`，随后分别在 22.04 / 24.04 上安装该包并检查动态库。两个版本的检查通过后，标签构建才会发布安装包；该流程需推送到 GitHub 后运行。
 
 ---
 

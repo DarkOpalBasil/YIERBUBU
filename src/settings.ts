@@ -1,5 +1,6 @@
 import './settings.css';
-import { tauri, type MacosInputStatus, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
+import { tauri, type LinuxInputStatus, type MacosInputStatus, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
+import { defaultKeyboardLayout, isKeyboardLayout } from './keyboard';
 
 const form = document.querySelector<HTMLFormElement>('#settings')!;
 const fields = document.querySelector<HTMLFieldSetElement>('#settings-fields')!;
@@ -27,6 +28,7 @@ const ranges: ReadonlyArray<{ kind: RangeKind; input: HTMLInputElement; output: 
     : msFormat,
 }));
 const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
+const keyboardLayout = document.querySelector<HTMLSelectElement>('#keyboard-layout')!;
 const gameMode = document.querySelector<HTMLElement>('#game-mode')!;
 const gameModeAction = document.querySelector<HTMLButtonElement>('#game-mode-action')!;
 const gameModeActive = document.querySelector<HTMLSpanElement>('#game-mode-active')!;
@@ -37,6 +39,12 @@ const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
 const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
 const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
 const macosOverFullscreen = document.querySelector<HTMLDivElement>('#macos-over-fullscreen')!;
+const linuxInputStatus = document.querySelector<HTMLParagraphElement>('#linux-input-status')!;
+const linuxInputLabels: Record<LinuxInputStatus, string> = {
+  running: 'X11 全局键鼠同步已就绪，可通过桌宠右键菜单暂停。',
+  wayland: '当前为 Wayland 会话，仅响应桌宠窗口内的键鼠。要在其他应用输入时同步动作，请注销后在登录界面选择「Ubuntu on Xorg」。窗口置顶和位置恢复也可能受 Wayland 限制。',
+  unavailable: '无法启动全局键鼠同步。请确认使用「Ubuntu on Xorg」会话，并已安装 libx11-6 和 libxi6，然后重新打开应用。',
+};
 const macosInputLabels: Record<MacosInputStatus, { action?: string; detail: string }> = {
   running: { action: '暂停', detail: '桌宠可在后台响应键鼠。' },
   paused: { action: '恢复', detail: '全局键鼠同步已暂停。' },
@@ -71,6 +79,8 @@ function displayPreferences(preferences: PetPreferences, autostart: boolean, ove
     displayRange(range);
   }
   deviceDirection.value = String(preferences.devicesFacePet);
+  keyboardLayout.value = isKeyboardLayout(preferences.keyboardLayout)
+    ? preferences.keyboardLayout : defaultKeyboardLayout;
   macosOverFullscreen.hidden = overFullscreen === undefined;
   autostartGameModeAvailable = autostartGameMode !== undefined;
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')) {
@@ -99,13 +109,15 @@ async function loadSettings(): Promise<void> {
     return;
   }
   try {
-    const { preferences, autostart, gameMode: gameModeEnabled, macosInput, overFullscreen, autostartGameMode } =
+    const { preferences, autostart, gameMode: gameModeEnabled, macosInput, overFullscreen, autostartGameMode, linuxInput } =
       await tauri.core.invoke<PetSettings>('get_pet_settings');
     displayPreferences(preferences, autostart, overFullscreen, autostartGameMode);
     displayMacosInput(macosInput);
     gameMode.hidden = gameModeEnabled === undefined;
     gameModeAction.hidden = gameModeEnabled === true;
     gameModeActive.hidden = gameModeEnabled !== true;
+    linuxInputStatus.hidden = linuxInput === undefined;
+    linuxInputStatus.textContent = linuxInput === undefined ? '' : linuxInputLabels[linuxInput];
     fields.disabled = false;
   } catch (error) {
     showError('读取设置失败。', error);
@@ -182,6 +194,9 @@ macosInputAction.addEventListener('click', () => {
 
 function preferenceFor(input: EventTarget | null): PreferenceChange | undefined {
   if (input === deviceDirection) return { kind: 'devicesFacePet', value: deviceDirection.value === 'true' };
+  if (input === keyboardLayout && isKeyboardLayout(keyboardLayout.value)) {
+    return { kind: 'keyboardLayout', value: keyboardLayout.value };
+  }
   if (!(input instanceof HTMLInputElement)) return;
   switch (input.name) {
     case 'character':
