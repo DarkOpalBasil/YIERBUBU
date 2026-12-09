@@ -16,7 +16,7 @@ use objc2_core_graphics::{
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use super::PetAction;
+use super::{MouseButton, PetAction};
 use crate::desktop::Desktop;
 
 const MOUSE_INTERVAL: Duration = Duration::from_millis(16);
@@ -258,11 +258,23 @@ impl CallbackState {
                     self.flush_mouse(now);
                 }
             }
-            CGEventType::ScrollWheel
-            | CGEventType::LeftMouseDown
+            CGEventType::ScrollWheel => {
+                self.flush_mouse(Instant::now());
+            }
+            CGEventType::LeftMouseDown
             | CGEventType::RightMouseDown
             | CGEventType::OtherMouseDown => {
                 self.flush_mouse(Instant::now());
+                if let Some(button) = mouse_button(event_type, event) {
+                    PetAction::MouseButton { button, down: true }.emit(&self.app);
+                }
+            }
+            CGEventType::LeftMouseUp | CGEventType::RightMouseUp | CGEventType::OtherMouseUp => {
+                if let Some(button) = mouse_button(event_type, event) {
+                    PetAction::MouseButton { button, down: false }.emit(&self.app);
+                } else {
+                    PetAction::Activity.emit(&self.app);
+                }
             }
             _ => PetAction::Activity.emit(&self.app),
         }
@@ -316,6 +328,20 @@ impl CallbackState {
     fn reset_mouse(&self) {
         self.mouse_delta.set((0.0, 0.0));
         self.last_mouse.set(None);
+    }
+}
+
+fn mouse_button(event_type: CGEventType, event: &CGEvent) -> Option<MouseButton> {
+    match event_type {
+        CGEventType::LeftMouseDown | CGEventType::LeftMouseUp => Some(MouseButton::Left),
+        CGEventType::RightMouseDown | CGEventType::RightMouseUp => Some(MouseButton::Right),
+        CGEventType::OtherMouseDown | CGEventType::OtherMouseUp
+            if CGEvent::integer_value_field(Some(event), CGEventField::MouseEventButtonNumber)
+                == 2 =>
+        {
+            Some(MouseButton::Middle)
+        }
+        _ => None,
     }
 }
 

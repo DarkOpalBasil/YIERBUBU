@@ -20,7 +20,8 @@
         "languages": ["SimpChinese", "English"],
         "compression": "lzma",
         "installerIcon": "icons/icon.ico",
-        "uninstallerIcon": "icons/icon.ico"
+        "uninstallerIcon": "icons/icon.ico",
+        "installerHooks": "windows/hooks.nsh"
       }
     }
   }

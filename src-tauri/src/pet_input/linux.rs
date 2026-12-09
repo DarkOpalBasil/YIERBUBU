@@ -14,7 +14,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use x11_dl::{xinput2, xlib};
 
-use super::PetAction;
+use super::{MouseButton, PetAction};
 use crate::desktop::Desktop;
 
 const EVENT_INTERVAL: Duration = Duration::from_millis(8);
@@ -215,9 +215,18 @@ impl XInputConnection {
                                 // Smooth scrolling can use valuators beyond X/Y.
                                 mouse_activity = true;
                             }
-                            xinput2::XI_RawButtonPress => mouse_activity = true,
+                            xinput2::XI_RawButtonPress => {
+                                mouse_activity = true;
+                                if let Some(button) = mouse_button(raw.detail) {
+                                    PetAction::MouseButton { button, down: true }.emit(app);
+                                }
+                            }
                             xinput2::XI_RawButtonRelease => {
-                                PetAction::Activity.emit(app);
+                                if let Some(button) = mouse_button(raw.detail) {
+                                    PetAction::MouseButton { button, down: false }.emit(app);
+                                } else {
+                                    PetAction::Activity.emit(app);
+                                }
                             }
                             _ => {}
                         }
@@ -255,6 +264,15 @@ unsafe fn raw_motion(raw: &xinput2::XIRawEvent) -> (f64, f64) {
         unsafe { *raw.raw_values.add(usize::from(mask & 1 != 0)) }
     } else { 0.0 };
     (x, y)
+}
+
+fn mouse_button(detail: i32) -> Option<MouseButton> {
+    match detail {
+        1 => Some(MouseButton::Left),
+        2 => Some(MouseButton::Middle),
+        3 => Some(MouseButton::Right),
+        _ => None,
+    }
 }
 
 // Ubuntu's Xorg evdev/libinput keycodes are Linux input codes plus eight.

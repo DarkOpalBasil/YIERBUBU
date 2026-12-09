@@ -3,6 +3,32 @@ import { createKeycapProjection, type KeyboardLayout, type KeyPlacement } from '
 
 const maxProjections = 6;
 
+function releaseCanvas(canvas: HTMLCanvasElement | null | undefined): void {
+  if (!canvas) return;
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+function removeProjectionNode(node: Element | null): void {
+  if (!node) return;
+  releaseCanvas(node.querySelector('canvas'));
+  node.remove();
+}
+
+export function clearDomKeyProjections(layer: HTMLElement): void {
+  for (const canvas of layer.querySelectorAll('canvas')) {
+    releaseCanvas(canvas);
+  }
+  layer.replaceChildren();
+}
+
+export function clearCanvasKeyProjections(projections: CanvasKeyProjection[]): void {
+  for (const projection of projections) {
+    releaseCanvas(projection.cap.canvas);
+  }
+  projections.length = 0;
+}
+
 export function showKeyProjection(
   layer: HTMLElement, key: KeyPlacement, character: Character, devicesFacePet: boolean, keyboardLayout: KeyboardLayout,
 ): void {
@@ -21,9 +47,9 @@ export function showKeyProjection(
   const beam = document.createElement('span');
   beam.className = 'key-projection-beam';
   canvas.className = 'projected-keycap';
-  canvas.addEventListener('animationend', () => origin.remove(), { once: true });
+  canvas.addEventListener('animationend', () => removeProjectionNode(origin), { once: true });
   origin.append(beam, canvas);
-  if (layer.childElementCount >= maxProjections) layer.firstElementChild?.remove();
+  if (layer.childElementCount >= maxProjections) removeProjectionNode(layer.firstElementChild);
   layer.append(origin);
 }
 
@@ -43,7 +69,7 @@ export function addCanvasKeyProjection(
   keyboardLayout: KeyboardLayout,
 ): void {
   const cap = createKeycapProjection(key, character, devicesFacePet, keyboardLayout);
-  if (projections.length >= maxProjections) projections.shift();
+  if (projections.length >= maxProjections) releaseCanvas(projections.shift()?.cap.canvas);
   projections.push({
     key,
     cap,
@@ -84,7 +110,9 @@ export function drawCanvasKeyProjections(
   ctx: CanvasRenderingContext2D, projections: CanvasKeyProjection[], now: number,
 ): void {
   const duration = 890;
-  while (projections.length && now >= projections[0].startedAt + duration) projections.shift();
+  while (projections.length && now >= projections[0].startedAt + duration) {
+    releaseCanvas(projections.shift()?.cap.canvas);
+  }
 
   // All light cones sit below the floating keycaps, as in the CSS version.
   for (const { key, cap, beam, shadow, startedAt } of projections) {

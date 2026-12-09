@@ -29,11 +29,29 @@ const drawHeight = 210 * gifScale;
 const spriteX = 96;
 const spriteY = 2;
 
-const spriteFrame = document.createElement('canvas');
-spriteFrame.width = tileWidth;
-spriteFrame.height = tileHeight;
-const spriteContext = spriteFrame.getContext('2d');
+let spriteFrame: HTMLCanvasElement | null = null;
+let spriteContext: CanvasRenderingContext2D | null = null;
 let cachedSlot = -1;
+
+function ensureSpriteFrame(): CanvasRenderingContext2D | null {
+  if (!spriteFrame) {
+    spriteFrame = document.createElement('canvas');
+    spriteFrame.width = tileWidth;
+    spriteFrame.height = tileHeight;
+    spriteContext = spriteFrame.getContext('2d');
+    cachedSlot = -1;
+  }
+  return spriteContext;
+}
+
+export function releaseExitBuffer(): void {
+  if (!spriteFrame) return;
+  spriteFrame.width = 0;
+  spriteFrame.height = 0;
+  spriteFrame = null;
+  spriteContext = null;
+  cachedSlot = -1;
+}
 
 const noRub = { x: 0, y: 0, amount: 0 };
 
@@ -87,15 +105,21 @@ function drawSpriteFrame(
   frameIndex: number,
   rawFrame: number,
 ): void {
-  if (!exitFramesReady() || frameIndex > lastBearFrame || !spriteContext) return;
+  if (frameIndex > lastBearFrame) {
+    releaseExitBuffer();
+    return;
+  }
+  if (!exitFramesReady()) return;
+  const targetContext = ensureSpriteFrame();
+  if (!targetContext || !spriteFrame) return;
   const localIndex = clamp(frameIndex - startFrame, 0, slotsPerCharacter - 1);
   const slot = localIndex + (character === '布布' ? slotsPerCharacter : 0);
   if (slot !== cachedSlot) {
     const col = slot % cols;
     const row = Math.floor(slot / cols);
     // 先按原尺寸复制单帧，避免缩放时采到相邻格的像素。
-    spriteContext.clearRect(0, 0, tileWidth, tileHeight);
-    spriteContext.drawImage(frames, col * tileWidth, row * tileHeight, tileWidth, tileHeight,
+    targetContext.clearRect(0, 0, tileWidth, tileHeight);
+    targetContext.drawImage(frames, col * tileWidth, row * tileHeight, tileWidth, tileHeight,
       0, 0, tileWidth, tileHeight);
     cachedSlot = slot;
   }

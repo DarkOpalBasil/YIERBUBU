@@ -60,7 +60,16 @@ jobs:
           receives_raw_keys_on_x11 -- --ignored
 
       - name: Build Ubuntu Debian package
-        run: npm run tauri:build -- --bundles deb -- --locked
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            npm run tauri:build -- --bundles deb --config src-tauri/tauri.updater.conf.json -- --locked
+          else
+            npm run tauri:build -- --bundles deb -- --locked
+          fi
 
       - name: Inspect package and create checksum
         shell: bash
@@ -75,6 +84,9 @@ jobs:
           for package in "${packages[@]}"; do
             dpkg-deb --info "$package"
             cp "$package" release-assets/
+            if [[ -f "${package}.sig" ]]; then
+              cp "${package}.sig" release-assets/
+            fi
           done
           cd release-assets
           sha256sum ./*.deb > SHA256SUMS-linux.txt
@@ -135,4 +147,5 @@ jobs:
         with:
           files: |
             release-assets/*.deb
+            release-assets/*.deb.sig
             release-assets/SHA256SUMS-linux.txt

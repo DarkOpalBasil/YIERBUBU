@@ -29,7 +29,8 @@ use windows::{
                 GetSystemMetrics, KillTimer, PostThreadMessageW, SetTimer, GIDC_REMOVAL,
                 HWND_MESSAGE, MSG, RIM_INPUTSINK, RI_KEY_BREAK, RI_KEY_E0, RI_KEY_E1,
                 RI_MOUSE_BUTTON_4_DOWN, RI_MOUSE_BUTTON_5_DOWN, RI_MOUSE_HWHEEL,
-                RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_MIDDLE_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_DOWN,
+                RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_LEFT_BUTTON_UP, RI_MOUSE_MIDDLE_BUTTON_DOWN,
+                RI_MOUSE_MIDDLE_BUTTON_UP, RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP,
                 RI_MOUSE_WHEEL, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
                 WM_INPUT, WM_INPUT_DEVICE_CHANGE, WM_QUIT, WM_TIMER,
             },
@@ -37,7 +38,7 @@ use windows::{
     },
 };
 
-use super::PetAction;
+use super::{MouseButton, PetAction};
 use crate::desktop::Desktop;
 
 const MOUSE_INTERVAL: Duration = Duration::from_millis(16);
@@ -49,6 +50,20 @@ const MOUSE_ACTIVATE: u32 = RI_MOUSE_LEFT_BUTTON_DOWN
     | RI_MOUSE_BUTTON_5_DOWN
     | RI_MOUSE_WHEEL
     | RI_MOUSE_HWHEEL;
+const MOUSE_BUTTON_MASK: u32 = RI_MOUSE_LEFT_BUTTON_DOWN
+    | RI_MOUSE_LEFT_BUTTON_UP
+    | RI_MOUSE_RIGHT_BUTTON_DOWN
+    | RI_MOUSE_RIGHT_BUTTON_UP
+    | RI_MOUSE_MIDDLE_BUTTON_DOWN
+    | RI_MOUSE_MIDDLE_BUTTON_UP;
+const MOUSE_BUTTON_FLAGS: [(u32, MouseButton, bool); 6] = [
+    (RI_MOUSE_LEFT_BUTTON_DOWN, MouseButton::Left, true),
+    (RI_MOUSE_LEFT_BUTTON_UP, MouseButton::Left, false),
+    (RI_MOUSE_RIGHT_BUTTON_DOWN, MouseButton::Right, true),
+    (RI_MOUSE_RIGHT_BUTTON_UP, MouseButton::Right, false),
+    (RI_MOUSE_MIDDLE_BUTTON_DOWN, MouseButton::Middle, true),
+    (RI_MOUSE_MIDDLE_BUTTON_UP, MouseButton::Middle, false),
+];
 
 pub struct PetInput {
     thread_id: u32,
@@ -306,6 +321,7 @@ impl InputState {
         self.mouse_delta.1 += dy;
 
         let moved = dx != 0.0 || dy != 0.0;
+        let has_button = flags & MOUSE_BUTTON_MASK != 0;
         if flags & MOUSE_ACTIVATE != 0
             || (moved
                 && self
@@ -327,8 +343,16 @@ impl InputState {
                     self.flush_mouse();
                 }
             }
-        } else if flags != 0 {
+        } else if flags != 0 && !has_button {
             self.send(PetAction::Activity);
+        }
+
+        if has_button {
+            for (flag, button, down) in MOUSE_BUTTON_FLAGS {
+                if flags & flag != 0 {
+                    self.send(PetAction::MouseButton { button, down });
+                }
+            }
         }
     }
 

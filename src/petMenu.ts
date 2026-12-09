@@ -1,77 +1,323 @@
 import './petMenu.css';
-import { tauri, type Character, type PetPreferences } from './desktopApi';
+import type { Character } from './bearScene';
+import { tauri, type PetPreferences } from './desktopApi';
 
-const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+interface PetMenuState {
+  paused: boolean;
+  character: Character;
+  expandLeft?: boolean;
+}
+
+type MenuActionPayload = string | { interact: string };
+type CategoryId = 'eat' | 'drink' | 'do';
+
+const stage = document.querySelector<HTMLDivElement>('#menu-stage')!;
+const rootMenu = document.querySelector<HTMLDivElement>('#menu-root')!;
+const interactTrigger = document.querySelector<HTMLButtonElement>('#interact-trigger')!;
+const interactMenu = document.querySelector<HTMLDivElement>('#submenu-interact')!;
+const switchCharacter = document.querySelector<HTMLButtonElement>('#switch-character')!;
 const pause = document.querySelector<HTMLButtonElement>('#pause')!;
-const characterButtons = [...document.querySelectorAll<HTMLButtonElement>('#character-switch [data-character]')];
+const exclusiveInteract = document.querySelector<HTMLButtonElement>('#exclusive-interact')!;
 
-function displayCharacter(character: Character): void {
-  for (const button of characterButtons) {
-    button.classList.toggle('checked', button.dataset.character === character);
-    button.setAttribute('aria-pressed', String(button.dataset.character === character));
+const categoryTriggers = [...interactMenu.querySelectorAll<HTMLButtonElement>('[data-category]')];
+const categoryPanels = new Map<CategoryId, HTMLDivElement>();
+for (const panel of document.querySelectorAll<HTMLDivElement>('[data-category-panel]')) {
+  const id = panel.dataset.categoryPanel as CategoryId | undefined;
+  if (id) categoryPanels.set(id, panel);
+}
+
+const stageMargin = 5;
+const panelHeaderOffset = 5;
+const closeDelayMs = 140;
+const switchCategoryDelayMs = 90;
+
+let expandLeft = false;
+let activeCategory: CategoryId | null = null;
+let closeTimer: number | undefined;
+let switchTimer: number | undefined;
+
+function clearTimers() {
+  window.clearTimeout(closeTimer);
+  closeTimer = undefined;
+  window.clearTimeout(switchTimer);
+  switchTimer = undefined;
+}
+
+function menuItems(panel: HTMLElement): HTMLButtonElement[] {
+  return [...panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+}
+
+function positionPanel(panel: HTMLDivElement, trigger: HTMLButtonElement) {
+  const stageRect = stage.getBoundingClientRect();
+  const triggerRect = trigger.getBoundingClientRect();
+  const panelHeight = panel.offsetHeight;
+  const maxTop = Math.max(stageMargin, stageRect.height - stageMargin - panelHeight);
+  const desiredTop = triggerRect.top - stageRect.top - panelHeaderOffset;
+  const top = Math.min(maxTop, Math.max(stageMargin, desiredTop));
+  panel.style.top = `${Math.round(top)}px`;
+}
+
+function closeCategoryMenu() {
+  window.clearTimeout(switchTimer);
+  switchTimer = undefined;
+  activeCategory = null;
+  for (const trigger of categoryTriggers) {
+    trigger.setAttribute('aria-expanded', 'false');
   }
+  for (const panel of categoryPanels.values()) {
+    panel.hidden = true;
+  }
+}
+
+function closeSubmenus() {
+  clearTimers();
+  closeCategoryMenu();
+  interactMenu.hidden = true;
+  interactTrigger.setAttribute('aria-expanded', 'false');
+}
+
+function openInteractMenu() {
+  clearTimers();
+  if (interactMenu.hidden) {
+    interactMenu.hidden = false;
+    interactTrigger.setAttribute('aria-expanded', 'true');
+    positionPanel(interactMenu, interactTrigger);
+  }
+}
+
+function openCategoryMenu(category: CategoryId) {
+  openInteractMenu();
+  window.clearTimeout(switchTimer);
+  switchTimer = undefined;
+  if (activeCategory === category) return;
+  closeCategoryMenu();
+  const trigger = categoryTriggers.find(item => item.dataset.category === category);
+  const panel = categoryPanels.get(category);
+  if (!trigger || !panel) return;
+  activeCategory = category;
+  trigger.setAttribute('aria-expanded', 'true');
+  panel.hidden = false;
+  positionPanel(panel, trigger);
+}
+
+function scheduleCloseSubmenus() {
+  if (interactMenu.hidden) return;
+  window.clearTimeout(closeTimer);
+  closeTimer = window.setTimeout(closeSubmenus, closeDelayMs);
+}
+
+function scheduleCategorySwitch(category: CategoryId) {
+  window.clearTimeout(closeTimer);
+  closeTimer = undefined;
+  if (!activeCategory) {
+    openCategoryMenu(category);
+    return;
+  }
+  if (activeCategory === category) {
+    window.clearTimeout(switchTimer);
+    switchTimer = undefined;
+    return;
+  }
+  window.clearTimeout(switchTimer);
+  switchTimer = window.setTimeout(() => {
+    switchTimer = undefined;
+    openCategoryMenu(category);
+  }, switchCategoryDelayMs);
 }
 
 function applyCharacter(character: Character) {
   document.documentElement.dataset.character = character;
+  switchCharacter.textContent = character === '布布' ? '让一二交班' : '让布布交班';
+  if (character === '布布') {
+    exclusiveInteract.textContent = '抠鼻屎';
+    exclusiveInteract.dataset.interact = 'nosePick';
+  } else {
+    exclusiveInteract.textContent = '补妆';
+    exclusiveInteract.dataset.interact = 'makeup';
+  }
 }
+
+function applyExpand(left: boolean) {
+  expandLeft = left;
+  document.documentElement.dataset.expand = left ? 'left' : 'right';
+}
+
+let closing = false;
+if (tauri) stage.style.visibility = 'hidden';
 
 async function refresh() {
   if (!tauri) return;
-  const [paused, character] = await Promise.all([
-    tauri.core.invoke<boolean>('pet_menu_paused'),
-    tauri.core.invoke<Character>('pet_menu_character'),
-  ]);
-  applyCharacter(character);
-  pause.textContent = paused ? '恢复键鼠响应' : '暂停键鼠响应';
-  pause.dataset.action = paused ? 'resume' : 'pause';
-  displayCharacter(character);
+  try {
+    const { paused, character, expandLeft: left } = await tauri.core.invoke<PetMenuState>('pet_menu_state');
+    applyCharacter(character);
+    if (left !== undefined) applyExpand(left);
+    pause.textContent = paused ? '恢复键鼠响应' : '暂停键鼠响应';
+    pause.dataset.action = paused ? 'resume' : 'pause';
+  } finally {
+    stage.style.visibility = '';
+  }
 }
 
 function opened() {
-  items[0].focus({ preventScroll: true });
+  closing = false;
+  closeSubmenus();
+  menuItems(rootMenu)[0]?.focus({ preventScroll: true });
   void refresh().catch(console.error);
 }
 
-function dismiss(action?: string) {
+function dismiss(action?: MenuActionPayload) {
+  if (closing) return;
+  closing = true;
+  closeSubmenus();
   void tauri?.core.invoke('close_pet_menu', { action: action ?? null }).catch(console.error);
 }
 
-for (const item of items) {
-  item.addEventListener('click', () => dismiss(item.dataset.action));
+for (const item of rootMenu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')) {
+  if (item === interactTrigger) {
+    item.addEventListener('pointerenter', () => openInteractMenu());
+    item.addEventListener('click', event => {
+      openInteractMenu();
+      if (event.detail === 0) menuItems(interactMenu)[0]?.focus();
+    });
+  } else {
+    item.addEventListener('pointerenter', () => scheduleCloseSubmenus());
+    item.addEventListener('click', () => dismiss(item.dataset.action));
+  }
 }
 
-for (const button of characterButtons) {
-  button.addEventListener('click', async () => {
-    const character = button.dataset.character as Character;
-    displayCharacter(character);
-    await tauri?.core.invoke('set_pet_preference', { change: { kind: 'character', value: character } })
-      .catch(console.error);
+interactMenu.addEventListener('pointerenter', () => {
+  window.clearTimeout(closeTimer);
+  closeTimer = undefined;
+});
+
+for (const trigger of categoryTriggers) {
+  const category = trigger.dataset.category as CategoryId | undefined;
+  if (!category) continue;
+  trigger.addEventListener('pointerenter', () => scheduleCategorySwitch(category));
+  trigger.addEventListener('click', event => {
+    openCategoryMenu(category);
+    if (event.detail === 0) {
+      const panel = categoryPanels.get(category);
+      if (panel) menuItems(panel)[0]?.focus();
+    }
   });
 }
 
+for (const panel of categoryPanels.values()) {
+  panel.addEventListener('pointerenter', () => {
+    clearTimers();
+  });
+  for (const item of panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')) {
+    item.addEventListener('click', () => {
+      if (item.dataset.interact) dismiss({ interact: item.dataset.interact });
+    });
+  }
+}
+
+document.addEventListener('pointerdown', event => {
+  if (!(event.target instanceof Element) || !event.target.closest('[role="menu"]')) {
+    dismiss();
+  }
+});
+
 document.addEventListener('keydown', event => {
-  const current = items.indexOf(document.activeElement as HTMLButtonElement);
-  let next: number;
+  const active = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+  const activePanel = active?.closest<HTMLDivElement>('[role="menu"]') ?? rootMenu;
+  const panelItems = menuItems(activePanel);
+  const current = active ? panelItems.indexOf(active) : -1;
+  const openKey = expandLeft ? 'ArrowLeft' : 'ArrowRight';
+  const closeKey = expandLeft ? 'ArrowRight' : 'ArrowLeft';
+
   switch (event.key) {
-    case 'Escape':
     case 'Tab':
       event.preventDefault();
       dismiss();
       return;
-    case 'Home': next = 0; break;
-    case 'End': next = items.length - 1; break;
-    case 'ArrowDown': next = (current + 1) % items.length; break;
-    case 'ArrowUp': next = (current - 1 + items.length) % items.length; break;
-    default: return;
+    case 'Escape':
+      event.preventDefault();
+      if (activePanel.dataset.categoryPanel) {
+        const trigger = categoryTriggers.find(item => item.dataset.category === activeCategory);
+        closeCategoryMenu();
+        trigger?.focus();
+      } else if (activePanel === interactMenu) {
+        closeSubmenus();
+        interactTrigger.focus();
+      } else {
+        dismiss();
+      }
+      return;
+    case openKey:
+      if (active === interactTrigger) {
+        event.preventDefault();
+        openInteractMenu();
+        menuItems(interactMenu)[0]?.focus();
+        return;
+      }
+      if (active?.dataset.category) {
+        const category = active.dataset.category as CategoryId;
+        event.preventDefault();
+        openCategoryMenu(category);
+        const panel = categoryPanels.get(category);
+        if (panel) menuItems(panel)[0]?.focus();
+        return;
+      }
+      return;
+    case closeKey:
+      if (activePanel.dataset.categoryPanel) {
+        const trigger = categoryTriggers.find(item => item.dataset.category === activeCategory);
+        event.preventDefault();
+        closeCategoryMenu();
+        trigger?.focus();
+        return;
+      }
+      if (activePanel === interactMenu) {
+        event.preventDefault();
+        closeSubmenus();
+        interactTrigger.focus();
+        return;
+      }
+      return;
+    case 'Home':
+      if (!panelItems.length) return;
+      event.preventDefault();
+      panelItems[0].focus();
+      return;
+    case 'End':
+      if (!panelItems.length) return;
+      event.preventDefault();
+      panelItems[panelItems.length - 1].focus();
+      return;
+    case 'ArrowDown':
+      if (!panelItems.length) return;
+      event.preventDefault();
+      panelItems[(current + 1) % panelItems.length].focus();
+      return;
+    case 'ArrowUp':
+      if (!panelItems.length) return;
+      event.preventDefault();
+      panelItems[(current - 1 + panelItems.length) % panelItems.length].focus();
+      return;
+    default:
+      return;
   }
-  event.preventDefault();
-  items[next].focus();
 });
-document.addEventListener('contextmenu', event => event.preventDefault());
-void tauri?.window.getCurrentWindow().listen<PetPreferences>('pet-preferences', ({ payload }) => {
+
+document.addEventListener('contextmenu', event => {
+  event.preventDefault();
+  if (!(event.target instanceof Element) || !event.target.closest('[role="menu"]')) {
+    dismiss();
+  }
+});
+
+const currentWindow = tauri?.window.getCurrentWindow();
+void currentWindow?.listen<PetPreferences>('pet-preferences', ({ payload }) => {
   applyCharacter(payload.character);
 }).catch(console.error);
+void currentWindow?.listen<boolean>('pet-menu-layout', ({ payload }) => {
+  applyExpand(payload);
+}).catch(console.error);
+
 window.addEventListener('focus', opened);
+window.addEventListener('blur', closeSubmenus);
 if (document.hasFocus()) opened();
 else void refresh().catch(console.error);

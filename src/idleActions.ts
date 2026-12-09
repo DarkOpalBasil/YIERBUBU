@@ -1,11 +1,14 @@
 import type { Character } from './bearScene';
 import {
-  bell, clamp, clipAboveKeyboard, easeInCubic, easeInOutCubic, easeOutBack, easeOutCubic, mix, oval, plateau, smoothStep,
+  bell, clamp, clipAboveKeyboard, drawChubbyBearArm, easeInCubic, easeInOutCubic, easeOutBack, easeOutCubic, mix, oval, plateau, smoothStep,
 } from './drawUtils';
 import { stretchEnterMs, stretchExitPoseAt, stretchPoseAt, type StretchPose } from './stretchMotion';
 import { whistleEnterMs, whistleExitPoseAt, whistlePoseAt, type WhistlePose } from './whistle';
 import { makeupExitPoseAt, makeupPoseAt, type MakeupPose } from './makeupMotion';
 import { nosePickExitPoseAt, nosePickPoseAt, type NosePickPose } from './nosePick';
+import { noodleEnterMs, noodleExitPoseAt, noodlePoseAt, type NoodlePose } from './noodle';
+import { drumstickEnterMs, drumstickExitPoseAt, drumstickPoseAt, type DrumstickPose } from './drumstick';
+import { cheekRubEnterMs, cheekRubExitPoseAt, cheekRubPoseAt, type CheekRubPose } from './cheekRubMotion';
 
 type DeskIdleKind = DeskIdlePose['kind'];
 export type IdleKind = 'fishing' | DeskIdleKind;
@@ -37,6 +40,9 @@ export const deskIdleEnterMs: Record<DeskIdleKind, number> = {
   phone: phoneEnterMs,
   tea: teaEnterMs,
   boba: bobaEnterMs,
+  noodle: noodleEnterMs,
+  drumstick: drumstickEnterMs,
+  cheekRub: cheekRubEnterMs,
   stretch: stretchEnterMs,
   whistle: whistleEnterMs,
   makeup: 0, // 补妆按图集的帧时间推进。
@@ -121,11 +127,14 @@ export type BearIdlePose =
   | { kind: 'phone'; pose: PhonePose }
   | { kind: 'tea'; pose: TeaPose }
   | { kind: 'boba'; pose: BobaPose }
+  | { kind: 'noodle'; pose: NoodlePose }
+  | { kind: 'drumstick'; pose: DrumstickPose }
   | { kind: 'whistle'; pose: WhistlePose }
   | { kind: 'nosePick'; pose: NosePickPose }
   | { kind: 'sleep'; pose: SleepPose };
 
 export type DeskIdlePose = BearIdlePose
+  | { kind: 'cheekRub'; pose: CheekRubPose }
   | { kind: 'stretch'; pose: StretchPose }
   | { kind: 'makeup'; pose: MakeupPose };
 
@@ -629,6 +638,9 @@ export function deskIdlePoseAt(kind: DeskIdleKind, elapsedMs: number, character:
   if (kind === 'phone') return { kind: 'phone', pose: phonePoseAt(elapsedMs) };
   if (kind === 'tea') return { kind: 'tea', pose: teaPoseAt(elapsedMs) };
   if (kind === 'boba') return { kind: 'boba', pose: bobaPoseAt(elapsedMs) };
+  if (kind === 'noodle') return { kind: 'noodle', pose: noodlePoseAt(elapsedMs) };
+  if (kind === 'drumstick') return { kind: 'drumstick', pose: drumstickPoseAt(elapsedMs) };
+  if (kind === 'cheekRub') return { kind: 'cheekRub', pose: cheekRubPoseAt(elapsedMs) };
   if (kind === 'stretch') return { kind: 'stretch', pose: stretchPoseAt(character, elapsedMs) };
   if (kind === 'whistle') {
     const pose = whistlePoseAt(elapsedMs);
@@ -658,6 +670,18 @@ export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): D
     const pose = bobaExitPoseAt(exitElapsedMs, from.pose);
     return pose ? { kind: 'boba', pose } : null;
   }
+  if (from.kind === 'noodle') {
+    const pose = noodleExitPoseAt(exitElapsedMs, from.pose);
+    return pose ? { kind: 'noodle', pose } : null;
+  }
+  if (from.kind === 'drumstick') {
+    const pose = drumstickExitPoseAt(exitElapsedMs, from.pose);
+    return pose ? { kind: 'drumstick', pose } : null;
+  }
+  if (from.kind === 'cheekRub') {
+    const pose = cheekRubExitPoseAt(exitElapsedMs, from.pose);
+    return pose ? { kind: 'cheekRub', pose } : null;
+  }
   if (from.kind === 'stretch') {
     const pose = stretchExitPoseAt(from.pose, exitElapsedMs);
     return pose ? { kind: 'stretch', pose } : null;
@@ -682,6 +706,8 @@ export function drawPhoneAndPaws(
   ctx: CanvasRenderingContext2D,
   character: Character,
   pose: PhonePose,
+  torsoDx: number,
+  torsoDy: number,
   bearToScene: DOMMatrix,
 ): void {
   if (pose.phoneLift <= 0.005) return;
@@ -733,7 +759,7 @@ export function drawPhoneAndPaws(
   ctx.ellipse(0, 0, 9.2, 13.5, 0, 0, Math.PI * 2);
   ctx.fillStyle = fur;
   ctx.fill();
-  ctx.lineWidth = 3.5;
+  ctx.lineWidth = outlineWidth;
   ctx.stroke();
   ctx.restore();
 
@@ -741,22 +767,22 @@ export function drawPhoneAndPaws(
 
   const gripX = baseX + Math.cos(rot) * (pw / 2 - 2) - Math.sin(rot) * 2.5;
   const gripY = baseY + Math.sin(rot) * (pw / 2 - 2) + Math.cos(rot) * 2.5 - pose.thumbShift * 0.55;
-  const shX = 169;
-  const shY = 155 + pose.hunch * 3 + (1 - pose.phoneLift) * 14;
+  // 胳膊根锚在躯干右肩轮廓内侧并顺延到键盘后沿下方，保留外侧顺滑肩线，避免端头悬空或填色外溢。
+  const liftDrop = (1 - pose.phoneLift) * 14;
+  const shTopX = 160.5 + torsoDx;
+  const shTopY = 161.5 + torsoDy + liftDrop;
+  const shBotX = 158 + torsoDx;
+  const shBotY = shTopY + 14;
 
   const rightArm = new Path2D();
-  rightArm.moveTo(shX, shY);
-  rightArm.bezierCurveTo(shX - 11, shY - 1, gripX + 12, gripY - 11, gripX + 2, gripY - 10.5);
+  rightArm.moveTo(shTopX, shTopY);
+  rightArm.bezierCurveTo(shTopX - 6, shTopY - 8, gripX + 13, gripY - 11.5, gripX + 2, gripY - 10.5);
   rightArm.bezierCurveTo(gripX - 8.5, gripY - 9.5, gripX - 9, gripY + 11, gripX + 2, gripY + 12);
-  rightArm.bezierCurveTo(gripX + 14, gripY + 12.5, shX - 6, shY + 21, shX + 3, shY + 19);
-
-  const rightArmFill = new Path2D(rightArm);
-  rightArmFill.lineTo(shX + 6, shY + 5);
-  rightArmFill.closePath();
+  rightArm.bezierCurveTo(gripX + 12, gripY + 12.5, shBotX - 8, shBotY - 1, shBotX, shBotY);
 
   ctx.fillStyle = fur;
-  ctx.fill(rightArmFill);
-  ctx.lineWidth = 3.5;
+  ctx.fill(rightArm);
+  ctx.lineWidth = outlineWidth;
   ctx.stroke(rightArm);
   ctx.restore();
 }
@@ -1107,63 +1133,6 @@ function drawStandingPartnerWithRose(ctx: CanvasRenderingContext2D, character: C
   ctx.restore();
 
   ctx.restore();
-}
-
-function drawChubbyBearArm(
-  ctx: CanvasRenderingContext2D,
-  fur: string,
-  shX: number,
-  shY: number,
-  palmX: number,
-  palmY: number,
-  radius: number,
-  bowX: number,
-  bowY: number,
-): void {
-  const dx = palmX - shX;
-  const dy = palmY - shY;
-  const len = Math.max(0.001, Math.hypot(dx, dy));
-  const ux = dx / len;
-  const uy = dy / len;
-  const nx = -uy;
-  const ny = ux;
-  const rootR = radius + 1.2;
-
-  const s1x = shX + nx * rootR;
-  const s1y = shY + ny * rootR;
-  const s2x = shX - nx * rootR;
-  const s2y = shY - ny * rootR;
-  const p1x = palmX + nx * radius;
-  const p1y = palmY + ny * radius;
-  const p2x = palmX - nx * radius;
-  const p2y = palmY - ny * radius;
-
-  const midX = (shX + palmX) * 0.5 + bowX;
-  const midY = (shY + palmY) * 0.5 + bowY;
-  const c1x = midX + nx * (radius + 0.5);
-  const c1y = midY + ny * (radius + 0.5);
-  const c2x = midX - nx * (radius + 0.5);
-  const c2y = midY - ny * (radius + 0.5);
-
-  const a1 = Math.atan2(p1y - palmY, p1x - palmX);
-  const a2 = Math.atan2(p2y - palmY, p2x - palmX);
-
-  const arm = new Path2D();
-  arm.moveTo(s1x, s1y);
-  arm.quadraticCurveTo(c1x, c1y, p1x, p1y);
-  arm.arc(palmX, palmY, radius, a1, a2, true);
-  arm.quadraticCurveTo(c2x, c2y, s2x, s2y);
-
-  const filled = new Path2D(arm);
-  filled.closePath();
-
-  ctx.fillStyle = fur;
-  ctx.fill(filled);
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = 3.5;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.stroke(arm);
 }
 
 export function drawTeaMugAndArms(

@@ -10,6 +10,14 @@ pub use self::windows::PetInput;
 #[cfg(target_os = "linux")]
 pub mod linux;
 
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum MouseButton {
+    Left,
+    Right,
+    Middle,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum PetAction {
@@ -26,6 +34,10 @@ enum PetAction {
     Mouse {
         dx: f64,
         dy: f64,
+    },
+    MouseButton {
+        button: MouseButton,
+        down: bool,
     },
     Activity,
     Reset,

@@ -48,6 +48,7 @@ pub fn is_elevated() -> bool {
 }
 
 pub fn prepare_startup() -> io::Result<()> {
+    crate::windows_autostart::handle_cli_if_present();
     let elevated = is_elevated();
     let mut args = env::args_os().skip(1);
     if args.next().is_some_and(|arg| arg == RESTART_ARG) {

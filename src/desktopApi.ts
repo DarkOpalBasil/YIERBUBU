@@ -7,6 +7,8 @@ interface PetWindow {
   listen<T>(event: string, callback: (event: { payload: T }) => void): Promise<() => void>;
 }
 
+export type UpdateMode = 'manual' | 'auto';
+
 export interface PetPreferences {
   character: Character;
   scale: number;
@@ -20,13 +22,19 @@ export interface PetPreferences {
   // 消退时是否抬臂擦汗。
   sweatWipe: boolean;
   keyboardLayout: KeyboardLayout;
+  updateMode: UpdateMode;
 }
 
 export type PreferenceChange =
   | {
       [Name in keyof PetPreferences]: { kind: Name; value: PetPreferences[Name] };
     }[keyof PetPreferences]
-  | { kind: 'autostart' | 'overFullscreen' | 'autostartGameMode'; value: boolean };
+  | { kind: 'overFullscreen'; value: boolean };
+
+export interface AutostartState {
+  enabled: boolean;
+  gameMode?: boolean;
+}
 
 export interface PassThroughCursor {
   x: number;
@@ -34,15 +42,34 @@ export interface PassThroughCursor {
 }
 
 export interface PetSettings {
+  appVersion: string;
   preferences: PetPreferences;
   inputEnabled: boolean;
   autostart: boolean;
+  autostartGameMode?: boolean;
   passThroughCursor?: PassThroughCursor | null;
   gameMode?: boolean;
-  autostartGameMode?: boolean;
   macosInput?: MacosInputStatus;
   overFullscreen?: boolean;
   linuxInput?: LinuxInputStatus;
+}
+
+export type ManualCheckResult =
+  | { status: 'upToDate' }
+  | { status: 'available'; version: string }
+  | { status: 'failed'; message: string };
+
+export type UpdatePhase = 'available' | 'downloading' | 'installing' | 'error';
+
+export interface UpdatePromptState {
+  currentVersion: string;
+  version: string;
+  notes: string;
+  allowIgnoreVersion: boolean;
+  phase: UpdatePhase;
+  downloaded: number;
+  total: number | null;
+  error: string | null;
 }
 
 export type MacosInputStatus = 'running' | 'paused' | 'needsPermission' | 'unavailable' | 'unsupported';
@@ -58,3 +85,8 @@ declare global {
 }
 
 export const tauri = window.__TAURI__;
+
+export function formatVersion(version: string): string {
+  const trimmed = version.trim();
+  return trimmed.startsWith('v') || trimmed.startsWith('V') ? trimmed : `v${trimmed}`;
+}

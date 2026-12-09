@@ -33,21 +33,20 @@
 | 5 | ✅ 已完成 | **摸鱼** | `src/fishing.ts`<br>`src/main.ts` | `fishing-frames.webp` (`1200×1920`) | **8.79 MB** | 已删除 1 张 WebP；全 10 帧像素级对齐右手抚摸/关节小尖、双脚/小鱼/眨眼，以及带暗底白边双帧抖动的童趣手写「摸鱼中…」 |
 | 6 | ⬜ 待开始 | **角色交接切换** | `src/characterSwitch.ts` | `character-switch.webp` (`1920×2640`) | **19.34 MB** | 跳跃进场、双人击掌交接、离场走路、接班上椅全套纯矢量动画 |
 | 7 | ✅ 已完成 | **一二补妆** | `src/makeup.ts`<br>`src/makeupMotion.ts` | `makeup-frames.webp` (`3940×3700`) | **55.61 MB**<br>(+0.6 MB 离屏) | 已删除 1 张 WebP 与 `blendLayer` 离屏 canvas；全 97 帧改为纯矢量（掏镜/蘸粉/举扑半闭眼/左右颊拍打 `> w <`/薄荷绿丝带与开放手腕/白边散粉烟雾/收起），早退直接参数插值 |
-| 8 | ⬜ 待开始 | **蹬桌下班退场** | `src/exit.ts` | `exit-frames.webp` (`3840×3920`) | **57.42 MB**<br>(+1.4 MB 离屏) | 「下班」字样与被蹬飞键盘已是纯矢量，需将角色+转椅蹬远旋转退场改为纯矢量，移除 `spriteFrame` |
+| 8 | ⬜ 待开始 | **蹬桌下班退场** | `src/exit.ts` | `exit-frames.webp` (`3840×3920`) | **57.42 MB** | 「下班」字样与被蹬飞键盘已是纯矢量，`spriteFrame` 已改为按需创建并自动释放；剩余需将角色+转椅蹬远旋转退场改为纯矢量，彻底移除 `exit-frames.webp` 与 `spriteFrame` |
 
-> **当前已释放**：120.73 MB / 197.49 MB（已完成 6/8 组，删除 9/11 张 WebP，并额外消除 `cheekPinch.ts` 4 个、`makeup.ts` 1 个与 `stretch.ts` 1 个常驻离屏 canvas ~11.8 MB；仅剩「角色交接切换」与「蹬桌下班退场」2 组）。
+> **当前已释放**：阶段 A 已释放 **120.73 MB / 197.49 MB** RGBA（已完成 6/8 组，删除 9/11 张 WebP，并消除全部常驻离屏 canvas ~13.2 MB；仅剩「角色交接切换」与「蹬桌下班退场」2 组）；阶段 B 后端与运行时内存优化 **3/3 已完成**（消除常驻 `pet-menu` WebView2 窗口 ~20–40 MB + 残留离屏释放 + Windows 隐藏态 `TrySuspend`）。
 
 ---
 
-### 阶段 B：后端 WebView2 与运行时内存优化（待去 WebP 后或穿插推进）
+### 阶段 B：后端 WebView2 与运行时内存优化（✅ 2026-12-09 已完成）
 
-- [ ] **消除常驻隐藏的 `pet-menu` WebView2 窗口（预计直降 20–40 MB）**
-  - 方案 A（推荐）：在 `src-tauri/src/desktop.rs` 改用 Tauri 原生弹窗菜单 `window.popup_menu(&menu)`，直接复用托盘菜单的 `MenuBuilder` 与 `MenuAction`，移除 `pet-menu.html` 窗口。
-  - 方案 B：若保留自定义样式，改为右键时按需创建、关闭后直接 `destroy()` 而非 `hide()`。
-- [ ] **全面核查并释放所有残留离屏 `<canvas>`**
-  - 若某些过渡仍需临时离屏 canvas，在动画结束后主动执行 `canvas.width = 0; canvas.height = 0` 并置空引用。
-- [ ] **Windows 托盘隐藏态内存修剪（可选）**
-  - 托盘点击「隐藏桌宠」时，停止前端动画并评估调用 WebView2 `TrySuspend` 压低后台工作集。
+- [x] **消除常驻隐藏的 `pet-menu` WebView2 窗口（方案 B，日常闲置直降 20–40 MB）**
+  - 保留 `pet-menu.html` / `src/petMenu.ts` / `src/petMenu.css` 的自定义悬浮圆角三级菜单样式，但在 `src-tauri/src/desktop.rs` 启动阶段不再预创建 `pet-menu` 窗口；改为右键时在 `spawn_blocking` 中按需创建并定位（首次加载等待 `pet_menu_state` 就绪后显示避免错角闪烁），点击菜单项、失焦、隐藏桌宠或退出时立即隐藏并调用 `window.destroy()` 彻底回收 WebView2 实例与内存（Linux 继续使用原生 GTK 菜单）。
+- [x] **全面核查并释放所有残留离屏 `<canvas>`**
+  - 全仓库仅剩 3 处离屏 canvas：`src/exit.ts` 的 `spriteFrame`（`640×560`）改为退场按需创建并在播放完毕/隐藏时 `width = 0; height = 0` 释放；`src/keyProjection.ts` 在投影淘汰、动画结束与清空时显式将 `<canvas>` 宽高置零加速显存归还；`src/main.ts` 的 `frameBuffer` 仅 Linux X11 使用。
+- [x] **Windows 托盘隐藏态内存修剪**
+  - 后端 `set_visible` 隐藏时向前端发送 `pet-visible: false` 并触发 `window.hide()`，随后在 Windows 下通过 `webview2-com` 调用 `ICoreWebView2Controller::SetIsVisible(false)` + `ICoreWebView2_3::TrySuspend`（显示或从隐藏态退出时自动 `Resume` + `SetIsVisible(true)`）；前端 `src/main.ts` 同步停止 `requestAnimationFrame` 与全部空闲/输入/原生帧定时器并释放临时离屏缓冲。
 
 ---
 
@@ -56,6 +55,9 @@
 - 日常打字 / 鼠标 / 揉头 / 冒汗：`src/bearScene.ts`、`src/keyboard.ts`、`src/mouse.ts`
 - 入场「从键盘后粗现」：`src/entrance.ts`
 - 玩手机 / 喝热茶 / 喝珍珠奶茶 / 打瞌睡：`src/idleActions.ts`
+- 吃泡面：`src/noodle.ts`（纯 Canvas 2D 矢量、零 WebP、零离屏 canvas）
+- 吃鸡腿：`src/drumstick.ts`（纯 Canvas 2D 矢量、零 WebP、零离屏 canvas）
+- 揉脸：`src/cheekRub.ts`、`src/cheekRubMotion.ts`（纯 Canvas 2D 矢量、零 WebP、零离屏 canvas）
 - 布布抠鼻屎：`src/nosePick.ts`
 - 吹口哨：`src/whistle.ts`（2026-12-06 完成改造，提交 `748340d`）
 - 转椅 + 坐姿身体零件：`src/swivelChair.ts`、`src/chairLimbs.ts`（2026-12-06 完成改造，提交 `748340d`）

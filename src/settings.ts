@@ -1,11 +1,26 @@
 import './settings.css';
-import { tauri, type LinuxInputStatus, type MacosInputStatus, type PetPreferences, type PetSettings, type PreferenceChange } from './desktopApi';
+import {
+  formatVersion,
+  tauri,
+  type AutostartState,
+  type LinuxInputStatus,
+  type MacosInputStatus,
+  type ManualCheckResult,
+  type PetPreferences,
+  type PetSettings,
+  type PreferenceChange,
+  type UpdateMode,
+} from './desktopApi';
 import { defaultKeyboardLayout, isKeyboardLayout } from './keyboard';
 
 const form = document.querySelector<HTMLFormElement>('#settings')!;
 const fields = document.querySelector<HTMLFieldSetElement>('#settings-fields')!;
 const status = document.querySelector<HTMLParagraphElement>('#settings-status')!;
-
+const appVersionLabel = document.querySelector<HTMLSpanElement>('#app-version')!;
+const updateCheckAction = document.querySelector<HTMLButtonElement>('#update-check-action')!;
+const updateCheckLatest = document.querySelector<HTMLSpanElement>('#update-check-latest')!;
+const updateMessage = document.querySelector<HTMLParagraphElement>('#update-message')!;
+const updateModeSelect = document.querySelector<HTMLSelectElement>('#update-mode')!;
 type RangeKind = 'scale' | 'opacity' | 'sweatRatePerSec' | 'sweatDelayMs';
 const percentFormat = (v: number) => `${v}%`;
 // 毫秒滑块显示成秒，最多一位小数（500ms → 0.5 秒，3000ms → 3 秒）。
@@ -29,12 +44,15 @@ const ranges: ReadonlyArray<{ kind: RangeKind; input: HTMLInputElement; output: 
 }));
 const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
 const keyboardLayout = document.querySelector<HTMLSelectElement>('#keyboard-layout')!;
+const autostartInput = document.querySelector<HTMLInputElement>('#autostart')!;
+const autostartGameModeRow = document.querySelector<HTMLDivElement>('#autostart-game-mode-row')!;
+const autostartGameModeInput = document.querySelector<HTMLInputElement>('#autostart-game-mode')!;
+const autostartStatus = document.querySelector<HTMLParagraphElement>('#autostart-status')!;
 const gameMode = document.querySelector<HTMLElement>('#game-mode')!;
 const gameModeAction = document.querySelector<HTMLButtonElement>('#game-mode-action')!;
 const gameModeActive = document.querySelector<HTMLSpanElement>('#game-mode-active')!;
 const gameModeStatus = document.querySelector<HTMLParagraphElement>('#game-mode-status')!;
 const gameModeDialog = document.querySelector<HTMLDialogElement>('#game-mode-dialog')!;
-const autostartGameModeRow = document.querySelector<HTMLDivElement>('#autostart-game-mode')!;
 const macosInput = document.querySelector<HTMLDivElement>('#macos-input')!;
 const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input-action')!;
 const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
@@ -58,13 +76,70 @@ const macosInputLabels: Record<MacosInputStatus, { action?: string; detail: stri
 let macosInputState: MacosInputStatus | undefined;
 let macosInputUpdating = false;
 let macosInputRefreshPending = false;
+let autostartEnabled = false;
+let autostartGameMode: boolean | undefined;
+let autostartUpdating = false;
+let currentGameMode = false;
+let updateChecking = false;
 let saving = Promise.resolve();
-// Windows 上才有「始终以游戏模式启动」；undefined 表示当前平台不支持。
-let autostartGameModeAvailable = false;
 
-function syncAutostartGameModeRow(): void {
-  const autostartInput = form.querySelector<HTMLInputElement>('input[name="autostart"]')!;
-  autostartGameModeRow.hidden = !autostartGameModeAvailable || !autostartInput.checked;
+function isUpdateMode(value: string): value is UpdateMode {
+  return value === 'manual' || value === 'auto';
+}
+
+function showUpdateMessage(text: string, tone: 'info' | 'error'): void {
+  updateMessage.textContent = text;
+  updateMessage.dataset.tone = tone;
+  updateMessage.hidden = false;
+}
+
+function clearUpdateMessage(): void {
+  updateMessage.textContent = '';
+  delete updateMessage.dataset.tone;
+  updateMessage.hidden = true;
+}
+
+function resetUpdateCheckButton(): void {
+  updateCheckLatest.hidden = true;
+  updateCheckAction.hidden = false;
+  updateCheckAction.disabled = false;
+  updateCheckAction.textContent = '检查更新';
+}
+
+async function runUpdateCheck(): Promise<void> {
+  if (!tauri || updateChecking) return;
+  updateChecking = true;
+  clearUpdateMessage();
+  updateCheckLatest.hidden = true;
+  updateCheckAction.hidden = false;
+  updateCheckAction.disabled = true;
+  updateCheckAction.textContent = '检查中…';
+  try {
+    const result = await tauri.core.invoke<ManualCheckResult>('check_for_updates');
+    if (result.status === 'upToDate') {
+      updateCheckAction.hidden = true;
+      updateCheckLatest.hidden = false;
+      clearUpdateMessage();
+    } else if (result.status === 'available') {
+      resetUpdateCheckButton();
+      showUpdateMessage(`发现新版本 ${formatVersion(result.version)}`, 'info');
+    } else {
+      resetUpdateCheckButton();
+      showUpdateMessage(result.message || '检查更新失败，请检查网络后重试', 'error');
+    }
+  } catch (error) {
+    console.error('failed to check for updates', error);
+    resetUpdateCheckButton();
+    showUpdateMessage('检查更新失败，请检查网络后重试', 'error');
+  } finally {
+    updateChecking = false;
+  }
+}
+
+function displayPercentage(input: HTMLInputElement, output: HTMLOutputElement): void {
+  const label = `${input.value}%`;
+  output.value = label;
+  input.setAttribute('aria-valuetext', label);
 }
 
 function displayRange({ input, output, format }: (typeof ranges)[number]): void {
@@ -73,7 +148,24 @@ function displayRange({ input, output, format }: (typeof ranges)[number]): void 
   input.setAttribute('aria-valuetext', label);
 }
 
-function displayPreferences(preferences: PetPreferences, autostart: boolean, overFullscreen?: boolean, autostartGameMode?: boolean): void {
+function displayAutostart(enabled: boolean, gameModeState: boolean | undefined): void {
+  autostartEnabled = enabled;
+  autostartGameMode = gameModeState;
+  autostartInput.checked = enabled;
+  autostartGameModeRow.hidden = gameModeState === undefined || !enabled;
+  autostartGameModeInput.checked = gameModeState === true;
+}
+
+function showAutostartStatus(message: string, tone?: 'error'): void {
+  autostartStatus.textContent = message;
+  if (tone) {
+    autostartStatus.dataset.tone = tone;
+  } else {
+    delete autostartStatus.dataset.tone;
+  }
+}
+
+function displayPreferences(preferences: PetPreferences, overFullscreen?: boolean): void {
   for (const range of ranges) {
     range.input.value = String(preferences[range.kind]);
     displayRange(range);
@@ -81,20 +173,19 @@ function displayPreferences(preferences: PetPreferences, autostart: boolean, ove
   deviceDirection.value = String(preferences.devicesFacePet);
   keyboardLayout.value = isKeyboardLayout(preferences.keyboardLayout)
     ? preferences.keyboardLayout : defaultKeyboardLayout;
+  updateModeSelect.value = isUpdateMode(preferences.updateMode) ? preferences.updateMode : 'manual';
   macosOverFullscreen.hidden = overFullscreen === undefined;
-  autostartGameModeAvailable = autostartGameMode !== undefined;
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')) {
-    if (input.name === 'autostart' || input.name === 'overFullscreen' || input.name === 'autostartGameMode') {
-      const value = input.name === 'autostart' ? autostart
-        : input.name === 'overFullscreen' ? overFullscreen
-        : autostartGameMode;
-      input.checked = value === true;
+    if (input === autostartInput || input === autostartGameModeInput) {
+      continue;
+    }
+    if (input.name === 'overFullscreen') {
+      input.checked = overFullscreen === true;
       continue;
     }
     const value = preferences[input.name as keyof PetPreferences];
     input.checked = input.type === 'radio' ? input.value === String(value) : value === true;
   }
-  syncAutostartGameModeRow();
 }
 
 function showError(message: string, error?: unknown): void {
@@ -109,9 +200,20 @@ async function loadSettings(): Promise<void> {
     return;
   }
   try {
-    const { preferences, autostart, gameMode: gameModeEnabled, macosInput, overFullscreen, autostartGameMode, linuxInput } =
-      await tauri.core.invoke<PetSettings>('get_pet_settings');
-    displayPreferences(preferences, autostart, overFullscreen, autostartGameMode);
+    const {
+      appVersion,
+      preferences,
+      autostart,
+      autostartGameMode: autostartGameModeEnabled,
+      gameMode: gameModeEnabled,
+      macosInput,
+      overFullscreen,
+      linuxInput,
+    } = await tauri.core.invoke<PetSettings>('get_pet_settings');
+    appVersionLabel.textContent = `当前版本 ${formatVersion(appVersion)}`;
+    currentGameMode = gameModeEnabled === true;
+    displayPreferences(preferences, overFullscreen);
+    displayAutostart(autostart, autostartGameModeEnabled);
     displayMacosInput(macosInput);
     gameMode.hidden = gameModeEnabled === undefined;
     gameModeAction.hidden = gameModeEnabled === true;
@@ -193,6 +295,9 @@ macosInputAction.addEventListener('click', () => {
 });
 
 function preferenceFor(input: EventTarget | null): PreferenceChange | undefined {
+  if (input === updateModeSelect && isUpdateMode(updateModeSelect.value)) {
+    return { kind: 'updateMode', value: updateModeSelect.value };
+  }
   if (input === deviceDirection) return { kind: 'devicesFacePet', value: deviceDirection.value === 'true' };
   if (input === keyboardLayout && isKeyboardLayout(keyboardLayout.value)) {
     return { kind: 'keyboardLayout', value: keyboardLayout.value };
@@ -207,21 +312,63 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
       return { kind: 'keyProjection', value: input.checked };
     case 'sweatWipe':
       return { kind: 'sweatWipe', value: input.checked };
-    case 'autostart':
     case 'overFullscreen':
-    case 'autostartGameMode':
       return { kind: input.name, value: input.checked };
   }
 }
 
-async function savePreference(change: PreferenceChange): Promise<void> {
+async function updateAutostart(enabled: boolean, gameModeRequested: boolean): Promise<void> {
+  if (!tauri || autostartUpdating) {
+    displayAutostart(autostartEnabled, autostartGameMode);
+    return;
+  }
+  autostartUpdating = true;
+  autostartInput.disabled = true;
+  autostartGameModeInput.disabled = true;
+  const mayRequestElevation =
+    autostartGameMode !== undefined &&
+    !currentGameMode &&
+    (gameModeRequested || autostartGameMode === true);
+  showAutostartStatus(mayRequestElevation ? '正在请求 Windows 管理员权限…' : '');
+  try {
+    const result = await tauri.core.invoke<AutostartState>('set_autostart', {
+      enabled,
+      gameMode: gameModeRequested,
+    });
+    displayAutostart(result.enabled, result.gameMode);
+    showAutostartStatus('');
+    status.hidden = true;
+  } catch (error) {
+    displayAutostart(autostartEnabled, autostartGameMode);
+    showAutostartStatus(
+      typeof error === 'string' ? error : '更新开机自启动失败，请重试。',
+      'error',
+    );
+  } finally {
+    autostartUpdating = false;
+    autostartInput.disabled = false;
+    autostartGameModeInput.disabled = false;
+  }
+}
+
+autostartInput.addEventListener('change', () => {
+  void updateAutostart(autostartInput.checked, false);
+});
+
+autostartGameModeInput.addEventListener('change', () => {
+  void updateAutostart(true, autostartGameModeInput.checked);
+});
+
+async function savePreference(change: PreferenceChange): Promise<boolean> {
   try {
     await tauri?.core.invoke('set_pet_preference', { change });
     status.hidden = true;
+    return true;
   } catch (error) {
     showError('保存设置失败。', error);
     // 保存失败时重新读取，避免勾选框停留在未生效的状态。
     void loadSettings();
+    return false;
   }
 }
 
@@ -246,22 +393,26 @@ for (const range of ranges) {
   });
 }
 
+updateCheckAction.addEventListener('click', () => {
+  void runUpdateCheck();
+});
+
 form.addEventListener('submit', (event) => event.preventDefault());
 form.addEventListener('change', (event) => {
   const change = preferenceFor(event.target);
   if (!change) return;
-  // 关闭开机自启动时同步收起并取消「始终以游戏模式启动」。
-  if (change.kind === 'autostart' && !change.value) {
-    const gameModeInput = form.querySelector<HTMLInputElement>('input[name="autostartGameMode"]')!;
-    if (gameModeInput.checked) {
-      gameModeInput.checked = false;
-      saving = saving.then(() => savePreference({ kind: 'autostartGameMode', value: false }));
+  saving = saving.then(async () => {
+    const ok = await savePreference(change);
+    if (ok && change.kind === 'updateMode' && change.value === 'auto') {
+      void runUpdateCheck();
     }
-    syncAutostartGameModeRow();
-  } else if (change.kind === 'autostart') {
-    syncAutostartGameModeRow();
-  }
-  saving = saving.then(() => savePreference(change));
+  });
 });
+
+void tauri?.window.getCurrentWindow().listen<PetPreferences>('pet-preferences', ({ payload }) => {
+  for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"][name="character"]')) {
+    input.checked = input.value === payload.character;
+  }
+}).catch(console.error);
 
 void loadSettings();

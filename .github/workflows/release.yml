@@ -39,7 +39,16 @@ jobs:
         run: npm ci
 
       - name: Build Windows NSIS installer
-        run: npm run tauri:build
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+            npm run tauri:build -- --config src-tauri/tauri.updater.conf.json
+          } else {
+            npm run tauri:build
+          }
 
       - name: Collect installer and checksum
         shell: pwsh
@@ -50,6 +59,10 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           Copy-Item $nsis.FullName "release-assets/$($nsis.Name)"
+          $sig = "$($nsis.FullName).sig"
+          if (Test-Path $sig) {
+            Copy-Item $sig "release-assets/$($nsis.Name).sig"
+          }
           $hash = (Get-FileHash "release-assets/$($nsis.Name)" -Algorithm SHA256).Hash.ToLower()
           "$hash  $($nsis.Name)" | Set-Content -Encoding ascii "release-assets/SHA256SUMS-windows.txt"
           Get-ChildItem release-assets
@@ -89,7 +102,16 @@ jobs:
 
       # Only ship a universal (arm64 + x86_64) build for macOS.
       - name: Build universal app bundle
-        run: npm run tauri:build -- --target universal-apple-darwin --bundles app
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            npm run tauri:build -- --target universal-apple-darwin --bundles app --config src-tauri/tauri.updater.conf.json
+          else
+            npm run tauri:build -- --target universal-apple-darwin --bundles app
+          fi
 
       - name: Verify universal binary
         shell: bash
@@ -125,6 +147,15 @@ jobs:
           fi
 
           cp "${dmg_path}" "release-assets/$(basename "${dmg_path}")"
+          updater_tar="$(find src-tauri/target/universal-apple-darwin/release/bundle/macos -type f -name '*.app.tar.gz' | head -n 1 || true)"
+          if [[ -n "${updater_tar}" ]]; then
+            dmg_stem="$(basename "${dmg_path}" .dmg)"
+            target_tar="release-assets/${dmg_stem}.app.tar.gz"
+            cp "${updater_tar}" "${target_tar}"
+            if [[ -f "${updater_tar}.sig" ]]; then
+              cp "${updater_tar}.sig" "${target_tar}.sig"
+            fi
+          fi
           (
             cd release-assets
             shasum -a 256 *.dmg > SHA256SUMS-macos.txt

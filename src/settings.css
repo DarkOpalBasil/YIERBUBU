@@ -191,8 +191,37 @@ h2 {
   font: inherit;
 }
 
+.switch-row button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+#app-version {
+  font-variant-numeric: tabular-nums;
+}
+
+#update-check-latest {
+  color: #725347;
+  font-size: 13px;
+}
+
+#update-message {
+  margin: 0 0 8px;
+  color: #725347;
+  font-size: 13px;
+}
+
+#update-message[data-tone="error"] {
+  color: #9c322e;
+}
+
+.update-mode-row {
+  border-top: 1px solid #f0e4dd;
+}
+
 #macos-input-status,
 #linux-input-status,
+#autostart-status,
 #game-mode-active,
 #game-mode-status {
   margin: 0 0 8px;
@@ -200,7 +229,27 @@ h2 {
   font-size: 13px;
 }
 
-#game-mode .switch-row { padding: 10px 0; }
+.sub-option {
+  margin: 0 0 2px 4px;
+  padding-left: 12px;
+  border-left: 2px solid #e3d4cd;
+}
+
+.sub-option .switch-row {
+  padding: 6px 0;
+  color: #5e4136;
+  font-size: 14px;
+}
+
+#autostart-status:empty {
+  margin: 0;
+}
+
+#autostart-status[data-tone="error"] {
+  color: #9c322e;
+}
+
+#game-mode .switch-row { padding: 0 0 6px; }
 #game-mode-active { margin: 0; }
 #game-mode-status:empty { margin: 0; }
 

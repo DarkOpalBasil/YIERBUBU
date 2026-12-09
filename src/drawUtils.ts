@@ -64,3 +64,65 @@ export function clipAboveKeyboard(ctx: CanvasRenderingContext2D, extraY = 0): vo
   ctx.closePath();
   ctx.clip();
 }
+
+// 喝热茶、喝珍珠奶茶与吃鸡腿共用的圆润胖熊手臂（零尖角、零每帧 Path2D 分配）。
+export function drawChubbyBearArm(
+  ctx: CanvasRenderingContext2D,
+  fur: string,
+  shX: number,
+  shY: number,
+  palmX: number,
+  palmY: number,
+  radius: number,
+  bowX: number,
+  bowY: number,
+  ink = '#48241c',
+): void {
+  const dx = palmX - shX;
+  const dy = palmY - shY;
+  const len = Math.max(0.001, Math.hypot(dx, dy));
+  const ux = dx / len;
+  const uy = dy / len;
+  const nx = -uy;
+  const ny = ux;
+  const rootR = radius + 1.2;
+
+  const s1x = shX + nx * rootR;
+  const s1y = shY + ny * rootR;
+  const s2x = shX - nx * rootR;
+  const s2y = shY - ny * rootR;
+  const p1x = palmX + nx * radius;
+  const p1y = palmY + ny * radius;
+  const p2x = palmX - nx * radius;
+  const p2y = palmY - ny * radius;
+
+  const midX = (shX + palmX) * 0.5 + bowX;
+  const midY = (shY + palmY) * 0.5 + bowY;
+  const c1x = midX + nx * (radius + 0.5);
+  const c1y = midY + ny * (radius + 0.5);
+  const c2x = midX - nx * (radius + 0.5);
+  const c2y = midY - ny * (radius + 0.5);
+
+  const a1 = Math.atan2(p1y - palmY, p1x - palmX);
+  const a2 = Math.atan2(p2y - palmY, p2x - palmX);
+
+  const traceArm = () => {
+    ctx.beginPath();
+    ctx.moveTo(s1x, s1y);
+    ctx.quadraticCurveTo(c1x, c1y, p1x, p1y);
+    ctx.arc(palmX, palmY, radius, a1, a2, true);
+    ctx.quadraticCurveTo(c2x, c2y, s2x, s2y);
+  };
+
+  traceArm();
+  ctx.closePath();
+  ctx.fillStyle = fur;
+  ctx.fill();
+
+  traceArm();
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 3.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+}
