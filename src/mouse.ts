@@ -8,6 +8,7 @@ export interface MousePosition {
 export const mouseHome: Readonly<MousePosition> = { x: 86, y: 395 };
 
 const mouseHomeXByLayout: Record<KeyboardLayout, number> = {
+  '61': mouseHome.x,
   '87': 64,
   '98': 60,
   '104': 51,

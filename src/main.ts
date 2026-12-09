@@ -41,7 +41,7 @@ const windowDragThreshold = 4;
 // 采用“打字频率”模型：统计最近 1 秒内按了几次键，达到阈值并持续“连续时长”后才冒汗。
 const SWEAT_WINDOW_MS = 1000;   // 频率统计的滚动窗口（1 秒 → 计数即“每秒按键数”）
 const SWEAT_BREAK_MS = 1000;    // 停顿超过此值判定为中断，重置频率与紧张计时
-let sweatRatePerSec = 5;         // 每秒按键数阈值：≥ 此值算“快速打字”
+let sweatRatePerSec = 4;         // 每秒按键数阈值：≥ 此值算“快速打字”
 let sweatDelayMs = 3_000;        // 连续保持上述频率多久才开始冒汗
 const sweatFadeMs = 900;         // 消退时平滑淡出的时长（更长更柔和）
 const sweatHoldMs = 2_000;       // 触发后至少保持满汗/满眉的时间（即使随后停手）

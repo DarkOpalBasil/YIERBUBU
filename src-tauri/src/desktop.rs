@@ -41,6 +41,8 @@ pub enum Character {
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub enum KeyboardLayout {
     #[default]
+    #[serde(rename = "61")]
+    Layout61,
     #[serde(rename = "87")]
     Layout87,
     #[serde(rename = "98")]
@@ -75,7 +77,7 @@ impl Default for Preferences {
             always_on_top: true,
             key_projection: false,
             devices_face_pet: false,
-            sweat_rate_per_sec: 5,
+            sweat_rate_per_sec: 4,
             sweat_delay_ms: 3000,
             sweat_wipe: false,
             keyboard_layout: KeyboardLayout::default(),
