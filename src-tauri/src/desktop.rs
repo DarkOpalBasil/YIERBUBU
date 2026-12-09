@@ -1166,6 +1166,12 @@ pub fn flush_settings(app: &AppHandle) {
                 eprintln!("failed to save pet settings: {error}");
             }
         }
+        drop(file);
+        // 中止轮询任务后必须重新拉起，否则保存设置（例如重置位置触发的
+        // remember_position）会让悬停光标事件永久停发，导致配置了鼠标穿透时
+        // 悬停变暗彻底失效。sync_pass_through_hover 会按当前穿透状态决定是否重建。
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        sync_pass_through_hover(app);
     }
 }
 
@@ -1570,8 +1576,19 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 let scale = desktop.file.lock().unwrap().saved.preferences.scale;
                 reset_position(&window, desktop.size(scale))?;
                 set_visible(&window, &desktop, true)?;
-                // 位置变化后立即同步悬停光标，让前端及时更新透明状态。
-                sync_pass_through_cursor(&window, &desktop);
+                // set_position 是异步投递到主线程执行的，这里同步读取窗口原点会拿到移动前的旧值，
+                // 导致推送给前端的悬停光标坐标按旧原点归一化而错位。把同步推迟到主线程队列末尾，
+                // 保证位置命令生效后按新原点重推悬停状态。
+                let handle = app.clone();
+                let _ = window.run_on_main_thread(move || {
+                    let Some(desktop) = handle.try_state::<Desktop>() else {
+                        return;
+                    };
+                    let Some(window) = handle.get_webview_window("main") else {
+                        return;
+                    };
+                    sync_pass_through_cursor(&window, &desktop);
+                });
             }
             MenuAction::RandomAction => {
                 // 随机动作由主窗口按当前角色挑选可播放的动作。
