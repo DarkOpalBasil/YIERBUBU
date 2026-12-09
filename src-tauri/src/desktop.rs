@@ -555,8 +555,9 @@ pub fn start_pet_dragging(
     #[cfg(not(windows))]
     {
         let _ = hook;
-        window.start_dragging().map_err(|error| error.to_string())
+        return window.start_dragging().map_err(|error| error.to_string());
     }
+    #[cfg(windows)]
     Ok(())
 }
 
