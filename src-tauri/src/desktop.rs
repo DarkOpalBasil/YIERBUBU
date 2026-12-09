@@ -919,7 +919,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(windows)]
     {
-        windows_topmost::configure_tool_window(&window);
+        // 任务栏隐藏依赖创建时的 owner 关系（owner_raw），不要在此改动扩展窗口样式：
+        // 设置 WS_EX_TOOLWINDOW 会让窗口无法正常激活，从而使 HTCAPTION 拖动退化成
+        // 拖动轮廓白框，且 SWP_FRAMECHANGED 会造成显示时框架闪烁。
         clear_window_border(&window);
     }
     let result = match position {
@@ -965,8 +967,6 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
                 let _ = items.click_through.set_text(click_through_label(false));
             }
         } else {
-            #[cfg(windows)]
-            windows_topmost::ensure_tool_window_style(&window);
             sync_pass_through_hover(app.handle());
         }
     }
@@ -1392,7 +1392,6 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
         }
         #[cfg(windows)]
         {
-            windows_topmost::ensure_tool_window_style(window);
             if desktop.always_on_top.load(Ordering::Relaxed) {
                 windows_topmost::reset_retry_state();
                 windows_topmost::reassert_topmost(window);
@@ -1552,7 +1551,6 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 window.set_ignore_cursor_events(enabled)?;
                 #[cfg(windows)]
                 {
-                    windows_topmost::ensure_tool_window_style(&window);
                     if desktop.always_on_top.load(Ordering::Relaxed)
                         && desktop.visible.load(Ordering::Relaxed)
                     {
@@ -1988,9 +1986,9 @@ mod windows_topmost {
             WindowsAndMessaging::{
                 GetClassNameW, GetForegroundWindow, GetTopWindow, GetWindow, GetWindowRect,
                 GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetWindowPos,
-                EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GW_HWNDNEXT, HWND_TOPMOST, SWP_FRAMECHANGED,
-                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WINEVENT_OUTOFCONTEXT,
-                WINEVENT_SKIPOWNPROCESS, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GW_HWNDNEXT, HWND_TOPMOST,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINEVENT_OUTOFCONTEXT,
+                WINEVENT_SKIPOWNPROCESS, WS_EX_TOPMOST,
             },
         },
     };
@@ -2085,39 +2083,6 @@ mod windows_topmost {
         windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(hwnd, GWL_EXSTYLE) as isize
     }
 
-    #[cfg(target_pointer_width = "64")]
-    unsafe fn set_ex_style(hwnd: HWND, value: isize) -> isize {
-        windows::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW(hwnd, GWL_EXSTYLE, value)
-    }
-
-    #[cfg(target_pointer_width = "32")]
-    unsafe fn set_ex_style(hwnd: HWND, value: isize) -> isize {
-        windows::Win32::UI::WindowsAndMessaging::SetWindowLongW(hwnd, GWL_EXSTYLE, value as i32)
-            as isize
-    }
-
-    fn apply_tool_window_style(hwnd: HWND, force_frame_changed: bool) {
-        unsafe {
-            let ex = get_ex_style(hwnd);
-            let desired = (ex | (WS_EX_TOOLWINDOW.0 as isize)) & !(WS_EX_APPWINDOW.0 as isize);
-            let changed = desired != ex;
-            if changed {
-                set_ex_style(hwnd, desired);
-            }
-            if changed || force_frame_changed {
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
-            }
-        }
-    }
-
     fn apply_topmost_no_activate(hwnd: HWND) {
         unsafe {
             let _ = SetWindowPos(
@@ -2202,17 +2167,6 @@ mod windows_topmost {
                 action(HWND(raw as *mut _));
             });
         }
-    }
-
-    pub fn configure_tool_window(window: &WebviewWindow) {
-        MAIN_THREAD_ID.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
-        if let Ok(hwnd) = window.hwnd() {
-            apply_tool_window_style(hwnd, true);
-        }
-    }
-
-    pub fn ensure_tool_window_style(window: &WebviewWindow) {
-        run_on_window_thread(window, |hwnd| apply_tool_window_style(hwnd, false));
     }
 
     pub fn reassert_topmost(window: &WebviewWindow) {
