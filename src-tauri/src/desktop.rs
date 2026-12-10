@@ -125,9 +125,6 @@ pub enum PreferenceChange {
     SweatDelayMs(u16),
     SweatWipe(bool),
     KeyboardLayout(KeyboardLayout),
-    Autostart(bool),
-    #[cfg(windows)]
-    AutostartGameMode(bool),
     UpdateMode(UpdateMode),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
@@ -551,10 +548,6 @@ pub fn set_pet_preference(
         PreferenceChange::SweatWipe(value) => file.saved.preferences.sweat_wipe = value,
         PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
         PreferenceChange::UpdateMode(value) => file.saved.preferences.update_mode = value,
-        // 开机自启动改为通过 set_autostart 命令处理，不走偏好保存路径。
-        PreferenceChange::Autostart(_) => {}
-        #[cfg(windows)]
-        PreferenceChange::AutostartGameMode(_) => {}
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
     }
