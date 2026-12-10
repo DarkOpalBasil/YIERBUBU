@@ -481,6 +481,7 @@ pub fn set_pet_preference(
                 } else {
                     windows_topmost::cancel_pending_recheck(&desktop);
                 }
+                windows_topmost::ensure_tool_window_style(&window);
             }
         }
         #[cfg(target_os = "macos")]
@@ -784,10 +785,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     #[cfg(windows)]
-    {
-        windows_topmost::configure_tool_window(&window);
-        clear_window_border(&window);
-    }
+    clear_window_border(&window);
     let result = match position {
         Some(position) if position_is_reachable(&window, position, size) => {
             window.set_position(PhysicalPosition::new(position.x, position.y))
@@ -831,13 +829,13 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
                 let _ = items.click_through.set_text(click_through_label(false));
             }
         } else {
-            #[cfg(windows)]
-            windows_topmost::ensure_tool_window_style(&window);
             sync_pass_through_hover(app.handle());
         }
     }
     #[cfg(windows)]
     {
+        // Both showing the window and restoring click-through can replace its extended style.
+        windows_topmost::ensure_tool_window_style(&window);
         if initial.always_on_top {
             windows_topmost::reassert_topmost(&window);
         }
@@ -1770,7 +1768,7 @@ fn sync_pass_through_hover(app: &AppHandle) {
 mod windows_topmost {
     use std::{
         sync::{
-            atomic::{AtomicBool, AtomicU32, Ordering},
+            atomic::{AtomicBool, Ordering},
             Mutex, OnceLock,
         },
         time::{Duration, Instant},
@@ -1778,8 +1776,7 @@ mod windows_topmost {
 
     use tauri::{async_runtime, AppHandle, Manager, WebviewWindow};
     use windows::Win32::{
-        Foundation::{HWND, RECT},
-        System::Threading::GetCurrentThreadId,
+        Foundation::{GetLastError, SetLastError, ERROR_SUCCESS, HWND, RECT},
         UI::{
             Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK},
             WindowsAndMessaging::{
@@ -1800,7 +1797,6 @@ mod windows_topmost {
     const MAX_Z_ORDER_WALK: usize = 4096;
 
     static ACTIVE: AtomicBool = AtomicBool::new(false);
-    static MAIN_THREAD_ID: AtomicU32 = AtomicU32::new(0);
     static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
     static FOREGROUND_HOOK: Mutex<Option<isize>> = Mutex::new(None);
     static RETRY_GUARD: Mutex<TopmostRetryGuard> = Mutex::new(TopmostRetryGuard::new());
@@ -1893,24 +1889,38 @@ mod windows_topmost {
             as isize
     }
 
-    fn apply_tool_window_style(hwnd: HWND, force_frame_changed: bool) {
+    fn apply_tool_window_style(hwnd: HWND) {
         unsafe {
+            SetLastError(ERROR_SUCCESS);
             let ex = get_ex_style(hwnd);
-            let desired = (ex | (WS_EX_TOOLWINDOW.0 as isize)) & !(WS_EX_APPWINDOW.0 as isize);
-            let changed = desired != ex;
-            if changed {
-                set_ex_style(hwnd, desired);
+            if ex == 0 {
+                if let Err(error) = GetLastError().ok() {
+                    eprintln!("failed to read pet window extended style: {error}");
+                    return;
+                }
             }
-            if changed || force_frame_changed {
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                );
+            let desired = (ex | (WS_EX_TOOLWINDOW.0 as isize)) & !(WS_EX_APPWINDOW.0 as isize);
+            if desired == ex {
+                return;
+            }
+
+            SetLastError(ERROR_SUCCESS);
+            if set_ex_style(hwnd, desired) == 0 {
+                if let Err(error) = GetLastError().ok() {
+                    eprintln!("failed to set pet window extended style: {error}");
+                    return;
+                }
+            }
+            if let Err(error) = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            ) {
+                eprintln!("failed to refresh pet window frame: {error}");
             }
         }
     }
@@ -1987,29 +1997,16 @@ mod windows_topmost {
     }
 
     fn run_on_window_thread(window: &WebviewWindow, action: impl FnOnce(HWND) + Send + 'static) {
-        let Ok(hwnd) = window.hwnd() else {
-            return;
-        };
-        let raw = hwnd.0 as isize;
-        let main_tid = MAIN_THREAD_ID.load(Ordering::Relaxed);
-        if main_tid != 0 && unsafe { GetCurrentThreadId() } == main_tid {
-            action(HWND(raw as *mut _));
-        } else {
-            let _ = window.run_on_main_thread(move || {
-                action(HWND(raw as *mut _));
-            });
-        }
-    }
-
-    pub fn configure_tool_window(window: &WebviewWindow) {
-        MAIN_THREAD_ID.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
-        if let Ok(hwnd) = window.hwnd() {
-            apply_tool_window_style(hwnd, true);
-        }
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if let Ok(hwnd) = target.hwnd() {
+                action(hwnd);
+            }
+        });
     }
 
     pub fn ensure_tool_window_style(window: &WebviewWindow) {
-        run_on_window_thread(window, |hwnd| apply_tool_window_style(hwnd, false));
+        run_on_window_thread(window, apply_tool_window_style);
     }
 
     pub fn reassert_topmost(window: &WebviewWindow) {
@@ -2079,7 +2076,6 @@ mod windows_topmost {
     }
 
     pub fn install(app: AppHandle) {
-        MAIN_THREAD_ID.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
         let _ = APP_HANDLE.set(app);
         ACTIVE.store(true, Ordering::Release);
         let Ok(mut slot) = FOREGROUND_HOOK.lock() else {
@@ -2114,14 +2110,9 @@ mod windows_topmost {
             .ok()
             .and_then(|mut slot| slot.take());
         if let Some(raw) = hook {
-            let main_tid = MAIN_THREAD_ID.load(Ordering::Relaxed);
-            if main_tid != 0 && unsafe { GetCurrentThreadId() } == main_tid {
+            let _ = app.run_on_main_thread(move || {
                 let _ = unsafe { UnhookWinEvent(HWINEVENTHOOK(raw as *mut _)) };
-            } else {
-                let _ = app.run_on_main_thread(move || {
-                    let _ = unsafe { UnhookWinEvent(HWINEVENTHOOK(raw as *mut _)) };
-                });
-            }
+            });
         }
     }
 
