@@ -52,7 +52,8 @@
       "minWidth": 340,
       "minHeight": 320,
       "center": true,
-      "maximizable": false
+      "maximizable": false,
+      "minimizable": false
     }, {
       "label": "update",
       "title": "一二和布布 · 发现新版本",
