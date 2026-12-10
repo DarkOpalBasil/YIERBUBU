@@ -7,6 +7,18 @@ interface PetWindow {
 
 export type UpdateMode = 'manual' | 'auto';
 
+export interface RestReminderPreferences {
+  enabled: boolean;
+  minutes: number;
+  condition: 'noFishing' | 'interval';
+}
+
+export const defaultRestReminder: Readonly<RestReminderPreferences> = {
+  enabled: false,
+  minutes: 30,
+  condition: 'noFishing',
+};
+
 export interface PetPreferences {
   character: Character;
   scale: number;
@@ -16,6 +28,7 @@ export interface PetPreferences {
   devicesFacePet: boolean;
   keyboardLayout: KeyboardLayout;
   updateMode: UpdateMode;
+  restReminder: RestReminderPreferences;
 }
 
 export type PreferenceChange =

@@ -204,6 +204,17 @@ h1 {
   --key-rise: min(10cqw, 64px);
 }
 
+#rest-reminder-acknowledge {
+  position: absolute;
+  z-index: 2;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
 .key-projection-origin {
   position: absolute;
   --keycap-scale: 1.8;

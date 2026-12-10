@@ -74,6 +74,32 @@ pub enum UpdateMode {
     Auto,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum RestReminderCondition {
+    #[default]
+    NoFishing,
+    Interval,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RestReminder {
+    enabled: bool,
+    minutes: u16,
+    condition: RestReminderCondition,
+}
+
+impl Default for RestReminder {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            minutes: 30,
+            condition: RestReminderCondition::NoFishing,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Preferences {
@@ -85,6 +111,7 @@ struct Preferences {
     devices_face_pet: bool,
     keyboard_layout: KeyboardLayout,
     update_mode: UpdateMode,
+    rest_reminder: RestReminder,
 }
 
 impl Default for Preferences {
@@ -98,6 +125,7 @@ impl Default for Preferences {
             devices_face_pet: false,
             keyboard_layout: KeyboardLayout::default(),
             update_mode: UpdateMode::Manual,
+            rest_reminder: RestReminder::default(),
         }
     }
 }
@@ -113,6 +141,7 @@ pub enum PreferenceChange {
     DevicesFacePet(bool),
     KeyboardLayout(KeyboardLayout),
     UpdateMode(UpdateMode),
+    RestReminder(RestReminder),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
 }
@@ -161,6 +190,9 @@ impl SettingsFile {
         }
         if !OPACITY_RANGE.contains(&saved.preferences.opacity) {
             saved.preferences.opacity = 100;
+        }
+        if saved.preferences.rest_reminder.minutes == 0 {
+            saved.preferences.rest_reminder.minutes = RestReminder::default().minutes;
         }
         Self {
             path,
@@ -511,6 +543,28 @@ pub fn set_pet_preference(
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
         PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
         PreferenceChange::UpdateMode(value) => file.saved.preferences.update_mode = value,
+        PreferenceChange::RestReminder(value) => {
+            if value.minutes == 0 {
+                return Err("提醒间隔至少为 1 分钟".into());
+            }
+            let previous = file.saved.preferences.rest_reminder;
+            if value == previous {
+                return Ok(());
+            }
+            file.saved.preferences.rest_reminder = value;
+            if let Err(error) = file.save() {
+                file.saved.preferences.rest_reminder = previous;
+                return Err(error.to_string());
+            }
+            if let Some(task) = file.pending_save.take() {
+                task.abort();
+            }
+            let preferences = file.saved.preferences;
+            drop(file);
+            return app
+                .emit("pet-preferences", preferences)
+                .map_err(|error| error.to_string());
+        }
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
     }
@@ -2225,11 +2279,18 @@ mod tests {
         let legacy: SavedSettings = serde_json::from_str("{}").unwrap();
         assert!(!legacy.click_through);
         assert_eq!(legacy.preferences.update_mode, UpdateMode::Manual);
+        assert_eq!(legacy.preferences.rest_reminder, RestReminder::default());
         assert_eq!(legacy.ignored_update_version, None);
 
+        let rest_reminder = RestReminder {
+            enabled: true,
+            minutes: 45,
+            condition: RestReminderCondition::Interval,
+        };
         let saved = SavedSettings {
             preferences: Preferences {
                 update_mode: UpdateMode::Auto,
+                rest_reminder,
                 ..Default::default()
             },
             click_through: true,
@@ -2240,6 +2301,7 @@ mod tests {
         let decoded: SavedSettings = serde_json::from_slice(&encoded).unwrap();
         assert!(decoded.click_through);
         assert_eq!(decoded.preferences.update_mode, UpdateMode::Auto);
+        assert_eq!(decoded.preferences.rest_reminder, rest_reminder);
         assert_eq!(decoded.ignored_update_version.as_deref(), Some("0.2.0"));
     }
 
