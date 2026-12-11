@@ -812,7 +812,7 @@ function drawPlanarWipeArm(ctx: CanvasRenderingContext2D, pose: PawPose, charact
   ctx.restore();
 }
 function poseWipePaw(
-  pose: PawPose, progress: number, toBear: DOMMatrix, bothExtended: number,
+  pose: PawPose, progress: number, toBear: DOMMatrix, bothExtended: number, restRoot: PawPose,
 ): PawPose {
   const t = clamp(progress, 0, 1);
   const liftEnd = 0.35;
@@ -837,12 +837,18 @@ function poseWipePaw(
     aim.x += targetKey.x - (240 - result.palm.x);
     aim.y += target.y - result.palm.y;
   }
+  // 抬臂时若仍在按键，pose 的肩根沿用了按键盘面外扩/抬高的 frontOverlap 结果，会让胳膊根
+  // "太靠上靠外"。且 drawTorso 的右肩轮廓直接用 right.armpit 绘制，只要它随进度插值，躯干肩部
+  // 隆起就会在抬/落时跟着漂移。因此擦拭核心阶段把肩根完全锁死在贴身体的中性静止点、全程不动，
+  // 只在手刚离开键盘的极短一瞬与落回键盘的最后一瞬做归位/接回——这两刻手就在键面附近，过渡被
+  // 手部动作掩盖，连接点不会出现肉眼可见的漂移。
+  const rootWeight = Math.min(smoothStep(t / 0.08), smoothStep((1 - t) / 0.05));
   return {
     ...result,
-    shoulder: pose.shoulder,
-    armpit: pose.armpit,
-    innerShoulder: pose.innerShoulder,
-    chest: pose.chest,
+    shoulder: mixPoint(pose.shoulder, restRoot.shoulder, rootWeight),
+    armpit: mixPoint(pose.armpit, restRoot.armpit, rootWeight),
+    innerShoulder: mixPoint(pose.innerShoulder ?? pose.armpit, restRoot.innerShoulder ?? restRoot.armpit, rootWeight),
+    chest: mixPoint(pose.chest, restRoot.chest, rootWeight),
   };
 }
 
@@ -971,9 +977,12 @@ export function drawBearScene(
   const wipePose = sweat?.wipe !== undefined
     ? keyboardRight ?? posePaw(null, 0, true, 0, toBear)
     : null;
+  // 静止擦汗时的贴身体肩根，作为抬臂阶段的目标根点：与不按键时一致，避免胳膊根随键面外扩抬高。
+  const restWipeRoot = wipePose ? posePaw(null, 0, true, 0, toBear) : null;
+  if (restWipeRoot) positionShoulder(restWipeRoot, neckLift);
   if (keyboardRight) positionShoulder(keyboardRight, neckLift, frontOverlap);
   if (wipePose && !keyboardRight) positionShoulder(wipePose, neckLift);
-  const right = wipePose ? poseWipePaw(wipePose, sweat!.wipe!, toBear, bothExtended) : keyboardRight;
+  const right = wipePose ? poseWipePaw(wipePose, sweat!.wipe!, toBear, bothExtended, restWipeRoot!) : keyboardRight;
   positionShoulder(left, neckLift);
   const headFacing = rub.amount > 0 || deskIdle ? 'left' : facing;
   // 头抬高时肩线向上延伸一小段，身体下方的轮廓仍沿用坐姿。
