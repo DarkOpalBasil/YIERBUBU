@@ -358,13 +358,3 @@ sudo apt install ./src-tauri/target/release/bundle/deb/*.deb
 ## 📄 开源协议
 
 本项目基于 [MIT License](./LICENSE) 开源。
-
----
-
-## 赞赏作者
-
-<p align="center">
-  <a href="docs/wechat-appreciation.jpg">
-    <img src="docs/wechat-appreciation.jpg" alt="微信赞赏码" width="360" />
-  </a>
-</p>
