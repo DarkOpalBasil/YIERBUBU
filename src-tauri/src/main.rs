@@ -16,6 +16,21 @@ mod pet_input;
 mod updater;
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    {
+        // Virtual GPUs can corrupt paths and controls with Skia's GPU rasterizer.
+        if std::env::var_os("WEBKIT_SKIA_ENABLE_CPU_RENDERING").is_none() {
+            std::env::set_var("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1");
+        }
+        // X11 presents frames through GTK/Cairo. Select this mode before any WebView
+        // is created, as changing the compositing policy mid-load can kill WebKit.
+        if !pet_input::linux::is_wayland()
+            && std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none()
+        {
+            std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+        }
+    }
+
     #[cfg(windows)]
     {
         let panic_hook = std::panic::take_hook();

@@ -2,6 +2,7 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   build: {
+    outDir: 'dist/frontend',
     rollupOptions: {
       input: ['index.html', 'settings.html', 'pet-menu.html', 'update.html'],
     },
