@@ -1,7 +1,7 @@
 use std::{
     env, io,
     os::windows::ffi::OsStrExt,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use windows::{
@@ -27,9 +27,10 @@ use windows::{
                 KEY_SET_VALUE, REG_BINARY, REG_OPTION_NON_VOLATILE, REG_SZ,
             },
             TaskScheduler::{
-                IExecAction, ILogonTrigger, ITaskFolder, ITaskService, TaskScheduler,
-                TASK_ACTION_EXEC, TASK_CREATE_OR_UPDATE, TASK_INSTANCES_IGNORE_NEW,
-                TASK_LOGON_INTERACTIVE_TOKEN, TASK_RUNLEVEL_HIGHEST, TASK_TRIGGER_LOGON,
+                IExecAction, ILogonTrigger, IRegistrationTrigger, ITaskDefinition, ITaskFolder, ITaskService,
+                TaskScheduler, TASK_ACTION_EXEC, TASK_CREATE_OR_UPDATE, TASK_CREATION,
+                TASK_INSTANCES_IGNORE_NEW, TASK_LOGON_INTERACTIVE_TOKEN, TASK_RUNLEVEL_HIGHEST,
+                TASK_TRIGGER_LOGON, TASK_TRIGGER_REGISTRATION, TASK_UPDATE,
             },
             Threading::{
                 GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject,
@@ -48,8 +49,13 @@ use windows::{
 
 const CLI_CONFIGURE_ARG: &str = "--game-mode-autostart-task";
 const CLI_CLEANUP_ARG: &str = "--cleanup-game-mode-autostart";
+const CLI_MIGRATE_ARG: &str = "--migrate-game-mode-autostart";
 const CLI_USER_SID_ARG: &str = "--user-sid";
+pub const TASK_LAUNCH_ARG: &str = "--game-mode-autostart";
 const TASK_NAME_PREFIX: &str = "YIERBUBU-GameMode-Autostart-";
+const LOGON_DELAY: &str = "PT8S";
+const RESTART_INTERVAL: &str = "PT1M";
+pub const MAX_STARTUP_RETRIES: u8 = 2;
 const REG_RUN_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 const REG_STARTUP_APPROVED_KEY: PCWSTR =
     w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
@@ -66,13 +72,31 @@ pub struct WindowsAutostartState {
 enum TaskAction {
     Enable,
     Disable,
+    Migrate,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum TaskState {
     Missing,
     Disabled,
-    Enabled { exe_path: Option<String> },
+    Enabled {
+        exe_path: Option<String>,
+        startup_policy_current: bool,
+    },
+}
+
+impl TaskState {
+    fn needs_migration(&self, current_exe: &Path) -> bool {
+        match self {
+            Self::Enabled {
+                exe_path,
+                startup_policy_current,
+            } => {
+                !startup_policy_current || exe_path.as_deref().map(Path::new) != Some(current_exe)
+            }
+            Self::Missing | Self::Disabled => false,
+        }
+    }
 }
 
 struct ComGuard {
@@ -114,6 +138,10 @@ impl Drop for RegKeyGuard {
 
 fn task_name_for_sid(sid: &str) -> String {
     format!("{TASK_NAME_PREFIX}{sid}")
+}
+
+fn retry_task_name(sid: &str, attempt: u8) -> String {
+    format!("{}-Retry-{attempt}", task_name_for_sid(sid))
 }
 
 fn is_valid_sid(sid: &str) -> bool {
@@ -191,37 +219,66 @@ fn query_task_state(user_sid: &str) -> Result<TaskState, String> {
         Ok(task) => task,
         Err(error) if is_not_found_error(&error) => return Ok(TaskState::Missing),
         Err(error) if error.code() == E_ACCESSDENIED => {
-            return Ok(TaskState::Enabled { exe_path: None });
+            return Ok(TaskState::Enabled {
+                exe_path: None,
+                startup_policy_current: false,
+            });
         }
         Err(error) => return Err(format!("无法读取游戏模式自启动任务：{error}")),
     };
     let enabled = unsafe { task.Enabled() }
-        .map(|flag| flag != VARIANT_FALSE)
-        .unwrap_or(false);
+        .map_err(|error| format!("无法读取游戏模式自启动任务的启用状态：{error}"))?
+        != VARIANT_FALSE;
     if !enabled {
         return Ok(TaskState::Disabled);
     }
-    let exe_path = unsafe {
-        task.Definition()
-            .ok()
-            .and_then(|definition| definition.Actions().ok())
-            .and_then(|actions| actions.get_Item(1).ok())
-            .and_then(|action| action.cast::<IExecAction>().ok())
-            .and_then(|exec| {
-                let mut path = BSTR::new();
-                exec.Path(&mut path).ok()?;
-                Some(path.to_string())
-            })
-    };
-    Ok(TaskState::Enabled { exe_path })
+    let definition = unsafe { task.Definition() }.ok();
+    let exe_path = definition.as_ref().and_then(|definition| unsafe {
+        let exec = definition
+            .Actions()
+            .ok()?
+            .get_Item(1)
+            .ok()?
+            .cast::<IExecAction>()
+            .ok()?;
+        let mut path = BSTR::new();
+        exec.Path(&mut path).ok()?;
+        Some(path.to_string())
+    });
+    Ok(TaskState::Enabled {
+        exe_path,
+        startup_policy_current: definition
+            .as_ref()
+            .is_some_and(|definition| task_has_startup_policy(definition).unwrap_or(false)),
+    })
 }
 
-fn register_task(user_sid: &str, exe_path: &Path) -> Result<(), String> {
+fn task_has_startup_policy(definition: &ITaskDefinition) -> windows::core::Result<bool> {
+    let mut delay = BSTR::new();
+    let mut interval = BSTR::new();
+    let mut count = 0;
+    unsafe {
+        definition
+            .Triggers()?
+            .get_Item(1)?
+            .cast::<ILogonTrigger>()?
+            .Delay(&mut delay)?;
+        let settings = definition.Settings()?;
+        settings.RestartInterval(&mut interval)?;
+        settings.RestartCount(&mut count)?;
+    }
+    Ok(delay == LOGON_DELAY && interval == RESTART_INTERVAL && count == i32::from(MAX_STARTUP_RETRIES))
+}
+
+fn build_task_definition(
+    service: &ITaskService,
+    user_sid: &str,
+    exe_path: &Path,
+    retry: Option<u8>,
+) -> Result<ITaskDefinition, String> {
     let exe_str = exe_path
         .to_str()
         .ok_or_else(|| "当前程序路径包含无法处理的字符。".to_string())?;
-    let _com = ComGuard::init()?;
-    let (service, root_folder) = connect_task_root()?;
     let definition = unsafe {
         service
             .NewTask(0)
@@ -268,7 +325,7 @@ fn register_task(user_sid: &str, exe_path: &Path) -> Result<(), String> {
             .SetStopIfGoingOnBatteries(VARIANT_FALSE)
             .map_err(|error| format!("无法设置切换电池策略：{error}"))?;
         settings
-            .SetAllowDemandStart(VARIANT_TRUE)
+            .SetAllowDemandStart(if retry.is_some() { VARIANT_FALSE } else { VARIANT_TRUE })
             .map_err(|error| format!("无法设置手动运行权限：{error}"))?;
         settings
             .SetStartWhenAvailable(VARIANT_FALSE)
@@ -279,24 +336,24 @@ fn register_task(user_sid: &str, exe_path: &Path) -> Result<(), String> {
         settings
             .SetMultipleInstances(TASK_INSTANCES_IGNORE_NEW)
             .map_err(|error| format!("无法设置单实例策略：{error}"))?;
-
-        let triggers = definition
-            .Triggers()
-            .map_err(|error| format!("无法读取任务触发器集合：{error}"))?;
-        let trigger: ILogonTrigger = triggers
-            .Create(TASK_TRIGGER_LOGON)
-            .map_err(|error| format!("无法创建登录触发器：{error}"))?
-            .cast()
-            .map_err(|error| format!("无法转换登录触发器：{error}"))?;
-        trigger
-            .SetId(&BSTR::from("LogonTrigger"))
-            .map_err(|error| format!("无法设置触发器 ID：{error}"))?;
-        trigger
-            .SetUserId(&BSTR::from(user_sid))
-            .map_err(|error| format!("无法绑定触发用户：{error}"))?;
-        trigger
-            .SetEnabled(VARIANT_TRUE)
-            .map_err(|error| format!("无法启用登录触发器：{error}"))?;
+        let triggers = definition.Triggers().map_err(|error| format!("无法读取任务触发器集合：{error}"))?;
+        if retry.is_some() {
+            let trigger: IRegistrationTrigger = triggers.Create(TASK_TRIGGER_REGISTRATION)
+                .and_then(|trigger| trigger.cast())
+                .map_err(|error| format!("无法创建启动重试触发器：{error}"))?;
+            trigger.SetDelay(&BSTR::from(RESTART_INTERVAL))
+                .map_err(|error| format!("无法设置启动重试延迟：{error}"))?;
+        } else {
+            settings.SetRestartCount(i32::from(MAX_STARTUP_RETRIES))
+                .and_then(|_| settings.SetRestartInterval(&BSTR::from(RESTART_INTERVAL)))
+                .map_err(|error| format!("无法设置任务失败重启策略：{error}"))?;
+            let trigger: ILogonTrigger = triggers.Create(TASK_TRIGGER_LOGON)
+                .and_then(|trigger| trigger.cast())
+                .map_err(|error| format!("无法创建登录触发器：{error}"))?;
+            trigger.SetUserId(&BSTR::from(user_sid))
+                .and_then(|_| trigger.SetDelay(&BSTR::from(LOGON_DELAY)))
+                .map_err(|error| format!("无法设置登录触发条件：{error}"))?;
+        }
 
         let actions = definition
             .Actions()
@@ -309,24 +366,54 @@ fn register_task(user_sid: &str, exe_path: &Path) -> Result<(), String> {
         action
             .SetPath(&BSTR::from(exe_str))
             .map_err(|error| format!("无法设置启动程序路径：{error}"))?;
+        let args = match retry {
+            Some(attempt) => format!("{TASK_LAUNCH_ARG} {attempt}"),
+            None => TASK_LAUNCH_ARG.to_string(),
+        };
+        action
+            .SetArguments(&BSTR::from(args))
+            .map_err(|error| format!("无法设置任务启动参数：{error}"))?;
         if let Some(dir) = exe_path.parent().and_then(Path::to_str) {
             action
                 .SetWorkingDirectory(&BSTR::from(dir))
                 .map_err(|error| format!("无法设置工作目录：{error}"))?;
         }
+    }
+    Ok(definition)
+}
 
-        let task_name = BSTR::from(task_name_for_sid(user_sid));
-        let user_variant = VARIANT::from(BSTR::from(user_sid));
-        let empty = VARIANT::default();
-        // Grant the target non-elevated user read access so Settings can query status without UAC.
-        let sddl = VARIANT::from(BSTR::from(format!(
-            "D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FR;;;{user_sid})"
-        )));
+fn register_task(user_sid: &str, exe_path: &Path, flags: TASK_CREATION) -> Result<(), String> {
+    register_task_with_retry(user_sid, exe_path, flags, None)?;
+    // Remove any legacy HKLM Run entry that older elevated runs might have created.
+    let _ = delete_run_value(HKEY_LOCAL_MACHINE);
+    Ok(())
+}
+
+fn register_task_with_retry(
+    user_sid: &str,
+    exe_path: &Path,
+    flags: TASK_CREATION,
+    retry: Option<u8>,
+) -> Result<(), String> {
+    let _com = ComGuard::init()?;
+    let (service, root_folder) = connect_task_root()?;
+    let definition = build_task_definition(&service, user_sid, exe_path, retry)?;
+    let task_name = BSTR::from(match retry {
+        Some(attempt) => retry_task_name(user_sid, attempt),
+        None => task_name_for_sid(user_sid),
+    });
+    let user_variant = VARIANT::from(BSTR::from(user_sid));
+    let empty = VARIANT::default();
+    // Grant the target non-elevated user read access so Settings can query status without UAC.
+    let sddl = VARIANT::from(BSTR::from(format!(
+        "D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FR;;;{user_sid})"
+    )));
+    unsafe {
         root_folder
             .RegisterTaskDefinition(
                 &task_name,
                 &definition,
-                TASK_CREATE_OR_UPDATE.0,
+                flags.0,
                 &user_variant,
                 &empty,
                 TASK_LOGON_INTERACTIVE_TOKEN,
@@ -335,40 +422,80 @@ fn register_task(user_sid: &str, exe_path: &Path) -> Result<(), String> {
             .map_err(|error| format!("无法注册游戏模式自启动任务：{error}"))?;
     }
 
-    // Remove any legacy HKLM Run entry that older elevated runs might have created.
-    let _ = delete_run_value(HKEY_LOCAL_MACHINE);
     Ok(())
 }
 
 fn delete_task(user_sid: &str) -> Result<(), String> {
     let _com = ComGuard::init()?;
     let (_service, root_folder) = connect_task_root()?;
-    let task_name = BSTR::from(task_name_for_sid(user_sid));
-    match unsafe { root_folder.DeleteTask(&task_name, 0) } {
-        Ok(()) => {}
-        Err(error) if is_not_found_error(&error) => {}
-        Err(error) => return Err(format!("无法删除游戏模式自启动任务：{error}")),
+    delete_named_task(&root_folder, &task_name_for_sid(user_sid))?;
+    for attempt in 1..=MAX_STARTUP_RETRIES {
+        delete_named_task(&root_folder, &retry_task_name(user_sid, attempt))?;
     }
     let _ = delete_run_value(HKEY_LOCAL_MACHINE);
     Ok(())
 }
 
+fn delete_named_task(root_folder: &ITaskFolder, name: &str) -> Result<(), String> {
+    match unsafe { root_folder.DeleteTask(&BSTR::from(name), 0) } {
+        Ok(()) => Ok(()),
+        Err(error) if is_not_found_error(&error) => Ok(()),
+        Err(error) => Err(format!("无法删除游戏模式自启动任务：{error}")),
+    }
+}
+
+pub fn begin_scheduled_attempt(attempt: u8) -> Result<bool, String> {
+    let user_sid = current_user_sid()?;
+    let _com = ComGuard::init()?;
+    let (_, root) = connect_task_root()?;
+    if attempt == 0 {
+        for retry in 1..=MAX_STARTUP_RETRIES {
+            delete_named_task(&root, &retry_task_name(&user_sid, retry))?;
+        }
+        return Ok(true);
+    }
+    // Removing the one-shot registration leaves its running process in place.
+    delete_named_task(&root, &retry_task_name(&user_sid, attempt))?;
+    Ok(matches!(query_task_state(&user_sid)?, TaskState::Enabled { .. }))
+}
+
+pub fn schedule_startup_retry(attempt: u8) -> Result<(), String> {
+    let user_sid = current_user_sid()?;
+    if !matches!(query_task_state(&user_sid)?, TaskState::Enabled { .. }) {
+        return Ok(());
+    }
+    let exe = env::current_exe().map_err(|error| format!("无法找到 YIERBUBU 程序：{error}"))?;
+    register_task_with_retry(&user_sid, &exe, TASK_CREATE_OR_UPDATE, Some(attempt))?;
+    crate::game_mode::log_startup("game-mode autostart retry", format_args!("attempt={attempt} delay={RESTART_INTERVAL}"));
+    Ok(())
+}
+
+fn apply_elevated_task_action(action: TaskAction, user_sid: &str) -> Result<(), String> {
+    let current_exe = || env::current_exe().map_err(|error| format!("无法找到 YIERBUBU 程序：{error}"));
+    match action {
+        TaskAction::Enable => register_task(user_sid, &current_exe()?, TASK_CREATE_OR_UPDATE),
+        TaskAction::Disable => delete_task(user_sid),
+        TaskAction::Migrate => {
+            let exe = current_exe()?;
+            if query_task_state(user_sid)?.needs_migration(&exe) {
+                // If the task was removed since it was queried, an update must not recreate it.
+                register_task(user_sid, &exe, TASK_UPDATE)?;
+                crate::game_mode::log_startup("game-mode autostart migration", "updated");
+            }
+            Ok(())
+        }
+    }
+}
+
 fn run_elevated_task_action(owner: HWND, action: TaskAction, user_sid: &str) -> Result<(), String> {
     if crate::game_mode::is_elevated() {
-        return match action {
-            TaskAction::Enable => {
-                let exe = env::current_exe()
-                    .map_err(|error| format!("无法找到 YIERBUBU 程序：{error}"))?;
-                register_task(user_sid, &exe)
-            }
-            TaskAction::Disable => delete_task(user_sid),
-        };
+        return apply_elevated_task_action(action, user_sid);
     }
-
     let exe = env::current_exe().map_err(|error| format!("无法找到 YIERBUBU 程序：{error}"))?;
     let action_arg = match action {
         TaskAction::Enable => "enable",
         TaskAction::Disable => "disable",
+        TaskAction::Migrate => "migrate",
     };
     let file: Vec<_> = exe.as_os_str().encode_wide().chain([0]).collect();
     let args: Vec<_> =
@@ -414,6 +541,7 @@ fn run_elevated_task_action(owner: HWND, action: TaskAction, user_sid: &str) -> 
         return Err(match action {
             TaskAction::Enable => "注册游戏模式自启动任务失败，请重试。".into(),
             TaskAction::Disable => "移除游戏模式自启动任务失败，请重试。".into(),
+            TaskAction::Migrate => "迁移游戏模式自启动任务失败，请重试。".into(),
         });
     }
     Ok(())
@@ -428,6 +556,7 @@ pub fn handle_cli_if_present() {
         let action = match args.next().and_then(|arg| arg.into_string().ok()).as_deref() {
             Some("enable") => TaskAction::Enable,
             Some("disable") => TaskAction::Disable,
+            Some("migrate") => TaskAction::Migrate,
             _ => std::process::exit(2),
         };
         let requested_sid = match args.next() {
@@ -455,16 +584,20 @@ pub fn handle_cli_if_present() {
                 }
             },
         };
-        let result = match action {
-            TaskAction::Enable => env::current_exe()
-                .map_err(|error| error.to_string())
-                .and_then(|exe| register_task(&user_sid, &exe)),
-            TaskAction::Disable => delete_task(&user_sid),
-        };
-        match result {
+        match apply_elevated_task_action(action, &user_sid) {
             Ok(()) => std::process::exit(0),
             Err(error) => {
-                eprintln!("{error}");
+                crate::game_mode::log_startup("game-mode autostart configuration", error);
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if first == CLI_MIGRATE_ARG {
+        match migrate_after_install() {
+            Ok(()) => std::process::exit(0),
+            Err(error) => {
+                crate::game_mode::log_startup("game-mode autostart installer migration", error);
                 std::process::exit(1);
             }
         }
@@ -629,27 +762,20 @@ pub fn current_state() -> WindowsAutostartState {
     }
 }
 
-pub fn sync_elevated_task_path_if_needed() {
-    if !crate::game_mode::is_elevated() {
-        return;
+fn migrate_after_install() -> Result<(), String> {
+    let user_sid = current_user_sid()?;
+    if crate::game_mode::is_elevated() {
+        return apply_elevated_task_action(TaskAction::Migrate, &user_sid);
     }
-    let Ok(user_sid) = current_user_sid() else {
-        return;
-    };
-    let Ok(TaskState::Enabled { exe_path }) = query_task_state(&user_sid) else {
-        return;
-    };
-    let Ok(current_exe) = env::current_exe() else {
-        return;
-    };
-    let matches_current = exe_path
-        .as_deref()
-        .is_some_and(|stored| PathBuf::from(stored) == current_exe);
-    if !matches_current {
-        if let Err(error) = register_task(&user_sid, &current_exe) {
-            eprintln!("failed to refresh game-mode autostart task path: {error}");
-        }
+    let exe = env::current_exe().map_err(|error| format!("无法找到 YIERBUBU 程序：{error}"))?;
+    if query_task_state(&user_sid)?.needs_migration(&exe) {
+        run_elevated_task_action(HWND::default(), TaskAction::Migrate, &user_sid)?;
     }
+    Ok(())
+}
+
+pub fn sync_elevated_task_path_if_needed() -> Result<(), String> {
+    apply_elevated_task_action(TaskAction::Migrate, &current_user_sid()?)
 }
 
 pub fn apply(owner: HWND, enabled: bool, game_mode: bool) -> Result<WindowsAutostartState, String> {
@@ -681,10 +807,7 @@ pub fn apply(owner: HWND, enabled: bool, game_mode: bool) -> Result<WindowsAutos
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        current_user_sid, is_startup_approved_bytes, is_valid_sid, query_task_state,
-        task_name_for_sid,
-    };
+    use super::*;
 
     #[test]
     fn validates_windows_sid_format() {
@@ -713,9 +836,66 @@ mod tests {
     }
 
     #[test]
-    fn queries_current_user_sid_and_task_scheduler() {
+    fn queries_current_user_sid() {
         let sid = current_user_sid().expect("current user SID should be readable");
         assert!(is_valid_sid(&sid), "unexpected SID format: {sid}");
+    }
+
+    #[test]
+    fn migrates_enabled_legacy_task_at_the_same_path() {
+        let exe = Path::new(r"D:\Apps\YIERBUBU\yierbubu.exe");
+        let task = |exe_path: &Path, startup_policy_current| TaskState::Enabled {
+            exe_path: Some(exe_path.display().to_string()),
+            startup_policy_current,
+        };
+        assert!(task(exe, false).needs_migration(exe));
+        assert!(task(Path::new(r"C:\Old\yierbubu.exe"), true).needs_migration(exe));
+        assert!(!task(exe, true).needs_migration(exe));
+        assert!(!TaskState::Missing.needs_migration(exe));
+        assert!(!TaskState::Disabled.needs_migration(exe));
+    }
+
+    #[test]
+    #[ignore = "requires access to the Windows Task Scheduler service from the test process"]
+    fn queries_current_user_task_scheduler() {
+        let sid = current_user_sid().expect("current user SID should be readable");
         query_task_state(&sid).expect("Task Scheduler query should succeed");
+    }
+
+    #[test]
+    #[ignore = "requires access to the Windows Task Scheduler service from the test process"]
+    fn creates_and_recognizes_the_native_startup_policy() {
+        let _com = ComGuard::init().unwrap();
+        let (service, _) = connect_task_root().unwrap();
+        let user_sid = current_user_sid().unwrap();
+        let exe_path = env::current_exe().unwrap();
+        let definition = build_task_definition(&service, &user_sid, &exe_path, None).unwrap();
+        assert!(task_has_startup_policy(&definition).unwrap());
+
+        let mut xml = BSTR::new();
+        unsafe { definition.XmlText(&mut xml).unwrap() };
+        let xml = xml.to_string();
+        for expected in [
+            "<Delay>PT8S</Delay>",
+            "<Interval>PT1M</Interval>",
+            "<Count>2</Count>",
+            "<LogonType>InteractiveToken</LogonType>",
+            "<RunLevel>HighestAvailable</RunLevel>",
+            "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+        ] {
+            assert!(xml.contains(expected), "missing {expected} in task XML");
+        }
+
+        unsafe { definition.Settings().unwrap().SetRestartCount(0).unwrap() };
+        assert!(!task_has_startup_policy(&definition).unwrap());
+
+        let retry = build_task_definition(&service, &user_sid, &exe_path, Some(2)).unwrap();
+        let mut xml = BSTR::new();
+        unsafe { retry.XmlText(&mut xml).unwrap() };
+        let xml = xml.to_string();
+        assert!(xml.contains("<RegistrationTrigger>"));
+        assert!(xml.contains("<Delay>PT1M</Delay>"));
+        assert!(xml.contains("<Arguments>--game-mode-autostart 2</Arguments>"));
+        assert!(!xml.contains("<RestartOnFailure>"));
     }
 }

@@ -5427,10 +5427,12 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tauri-runtime",
  "tokio",
  "webkit2gtk",
  "webview2-com",
  "windows",
+ "wry",
  "x11-dl",
 ]
 
