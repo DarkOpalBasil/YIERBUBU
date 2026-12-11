@@ -12,6 +12,18 @@ export type UpdateMode = 'manual' | 'auto';
 // 注视优先级：键盘优先时视线跟随正在敲的键；鼠标优先时视线跟随移动/点击的鼠标。
 export type GazePriority = 'keyboard' | 'mouse';
 
+export interface RestReminderPreferences {
+  enabled: boolean;
+  minutes: number;
+  condition: 'noFishing' | 'interval';
+}
+
+export const defaultRestReminder: Readonly<RestReminderPreferences> = {
+  enabled: false,
+  minutes: 30,
+  condition: 'noFishing',
+};
+
 export interface PetPreferences {
   character: Character;
   scale: number;
@@ -27,6 +39,7 @@ export interface PetPreferences {
   keyboardLayout: KeyboardLayout;
   updateMode: UpdateMode;
   gazePriority: GazePriority;
+  restReminder: RestReminderPreferences;
 }
 
 export type PreferenceChange =

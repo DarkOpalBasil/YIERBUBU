@@ -219,6 +219,39 @@ h2 {
   border-top: 1px solid #f0e4dd;
 }
 
+#rest-reminder-options .switch-row {
+  border-top: 1px solid #f0e4dd;
+}
+
+#rest-reminder-options:disabled {
+  opacity: 0.65;
+}
+
+.rest-reminder-minutes {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.switch-row #rest-reminder-minutes {
+  box-sizing: border-box;
+  width: 76px;
+  height: auto;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid #e3d4cd;
+  border-radius: 7px;
+  background: #f3e8e0;
+  color: inherit;
+  font: inherit;
+}
+
+#rest-reminder-rule {
+  margin: 0 0 8px;
+  color: #725347;
+  font-size: 13px;
+}
+
 #macos-input-status,
 #linux-input-status,
 #autostart-status,

@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::{mpsc, OnceLock};
 use tauri::AppHandle;
 
 use crate::desktop::{run_menu_action, MenuAction};
@@ -11,10 +11,17 @@ extern "C" {
 }
 
 pub fn set_overlay(window: &tauri::WebviewWindow, enabled: bool) -> tauri::Result<()> {
-    let native = window.ns_window()?;
-    // SAFETY: Setup and synchronous commands run on the main thread and retain the live window.
-    unsafe { set_pet_overlay(native, enabled) };
-    Ok(())
+    let (tx, rx) = mpsc::channel();
+    let target = window.clone();
+    window.run_on_main_thread(move || {
+        let result = target.ns_window().map(|native| {
+            // SAFETY: `run_on_main_thread` executes on the AppKit main thread while `target` retains the live window.
+            unsafe { set_pet_overlay(native, enabled) };
+        });
+        let _ = tx.send(result);
+    })?;
+    rx.recv()
+        .map_err(|_| tauri::Error::FailedToReceiveMessage)?
 }
 
 pub fn install(app: &AppHandle) {

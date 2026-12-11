@@ -1,5 +1,6 @@
 import './settings.css';
 import {
+  defaultRestReminder,
   formatVersion,
   tauri,
   type AutostartState,
@@ -10,6 +11,7 @@ import {
   type PetPreferences,
   type PetSettings,
   type PreferenceChange,
+  type RestReminderPreferences,
   type UpdateMode,
 } from './desktopApi';
 import { defaultKeyboardLayout, isKeyboardLayout } from './keyboard';
@@ -60,6 +62,11 @@ const macosInputAction = document.querySelector<HTMLButtonElement>('#macos-input
 const macosInputStatus = document.querySelector<HTMLParagraphElement>('#macos-input-status')!;
 const macosOverFullscreen = document.querySelector<HTMLDivElement>('#macos-over-fullscreen')!;
 const linuxInputStatus = document.querySelector<HTMLParagraphElement>('#linux-input-status')!;
+const restReminderEnabled = document.querySelector<HTMLInputElement>('#rest-reminder-enabled')!;
+const restReminderOptions = document.querySelector<HTMLFieldSetElement>('#rest-reminder-options')!;
+const restReminderMinutes = document.querySelector<HTMLInputElement>('#rest-reminder-minutes')!;
+const restReminderCondition = document.querySelector<HTMLSelectElement>('#rest-reminder-condition')!;
+const restReminderRule = document.querySelector<HTMLParagraphElement>('#rest-reminder-rule')!;
 const linuxInputLabels: Record<LinuxInputStatus, string> = {
   running: 'X11 全局键鼠同步已就绪，可通过桌宠右键菜单暂停。',
   wayland: '当前为 Wayland 会话，仅响应桌宠窗口内的键鼠。要在其他应用输入时同步动作，请注销后在登录界面选择「Ubuntu on Xorg」。窗口置顶和位置恢复也可能受 Wayland 限制。',
@@ -84,6 +91,8 @@ let autostartUpdating = false;
 let currentGameMode = false;
 let updateChecking = false;
 let saving = Promise.resolve();
+let savedRestReminder = defaultRestReminder;
+let restReminderRevision = 0;
 
 function isUpdateMode(value: string): value is UpdateMode {
   return value === 'manual' || value === 'auto';
@@ -171,6 +180,20 @@ function showAutostartStatus(message: string, tone?: 'error'): void {
   }
 }
 
+function updateRestReminderOptions(): void {
+  restReminderOptions.disabled = !restReminderEnabled.checked;
+  restReminderRule.textContent = restReminderCondition.value === 'interval'
+    ? '按设定间隔提醒，摸鱼时继续计时。'
+    : '转椅摸鱼或偷偷玩手机时，重新计时。';
+}
+
+function displayRestReminder(preferences: RestReminderPreferences): void {
+  restReminderEnabled.checked = preferences.enabled;
+  restReminderMinutes.value = String(preferences.minutes);
+  restReminderCondition.value = preferences.condition;
+  updateRestReminderOptions();
+}
+
 function displayPreferences(preferences: PetPreferences, overFullscreen?: boolean): void {
   for (const range of ranges) {
     range.input.value = String(preferences[range.kind]);
@@ -183,7 +206,7 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
   updateModeSelect.value = isUpdateMode(preferences.updateMode) ? preferences.updateMode : 'manual';
   macosOverFullscreen.hidden = overFullscreen === undefined;
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')) {
-    if (input === autostartInput || input === autostartGameModeInput) {
+    if (input === autostartInput || input === autostartGameModeInput || input === restReminderEnabled) {
       continue;
     }
     if (input.name === 'overFullscreen') {
@@ -193,6 +216,8 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
     const value = preferences[input.name as keyof PetPreferences];
     input.checked = input.type === 'radio' ? input.value === String(value) : value === true;
   }
+  savedRestReminder = preferences.restReminder ?? defaultRestReminder;
+  displayRestReminder(savedRestReminder);
 }
 
 function showError(message: string, error?: unknown): void {
@@ -409,6 +434,24 @@ updateCheckAction.addEventListener('click', () => {
 
 form.addEventListener('submit', (event) => event.preventDefault());
 form.addEventListener('change', (event) => {
+  if (event.target === restReminderEnabled || event.target === restReminderMinutes || event.target === restReminderCondition) {
+    if (event.target === restReminderMinutes && !restReminderMinutes.reportValidity()) {
+      restReminderMinutes.value = String(savedRestReminder.minutes);
+      return;
+    }
+    updateRestReminderOptions();
+    const revision = ++restReminderRevision;
+    const value: RestReminderPreferences = {
+      enabled: restReminderEnabled.checked,
+      minutes: Number.isInteger(restReminderMinutes.valueAsNumber) ? restReminderMinutes.valueAsNumber : savedRestReminder.minutes,
+      condition: restReminderCondition.value === 'interval' ? 'interval' : 'noFishing',
+    };
+    saving = saving.then(async () => {
+      if (await savePreference({ kind: 'restReminder', value })) savedRestReminder = value;
+      else if (revision === restReminderRevision) displayRestReminder(savedRestReminder);
+    });
+    return;
+  }
   const change = preferenceFor(event.target);
   if (!change) return;
   saving = saving.then(async () => {

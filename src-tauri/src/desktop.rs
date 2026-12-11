@@ -86,6 +86,32 @@ pub enum GazePriority {
     Mouse,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum RestReminderCondition {
+    #[default]
+    NoFishing,
+    Interval,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RestReminder {
+    enabled: bool,
+    minutes: u16,
+    condition: RestReminderCondition,
+}
+
+impl Default for RestReminder {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            minutes: 30,
+            condition: RestReminderCondition::NoFishing,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Preferences {
@@ -101,6 +127,7 @@ struct Preferences {
     keyboard_layout: KeyboardLayout,
     update_mode: UpdateMode,
     gaze_priority: GazePriority,
+    rest_reminder: RestReminder,
 }
 
 impl Default for Preferences {
@@ -118,6 +145,7 @@ impl Default for Preferences {
             keyboard_layout: KeyboardLayout::default(),
             update_mode: UpdateMode::Manual,
             gaze_priority: GazePriority::Keyboard,
+            rest_reminder: RestReminder::default(),
         }
     }
 }
@@ -137,6 +165,7 @@ pub enum PreferenceChange {
     KeyboardLayout(KeyboardLayout),
     UpdateMode(UpdateMode),
     GazePriority(GazePriority),
+    RestReminder(RestReminder),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
 }
@@ -186,11 +215,14 @@ impl SettingsFile {
         if !OPACITY_RANGE.contains(&saved.preferences.opacity) {
             saved.preferences.opacity = 100;
         }
-        if !SWEAT_RATE_RANGE.contains(&saved.preferences.sweat_rate_per_sec) {
+if !SWEAT_RATE_RANGE.contains(&saved.preferences.sweat_rate_per_sec) {
             saved.preferences.sweat_rate_per_sec = 5;
         }
         if !SWEAT_DELAY_RANGE.contains(&saved.preferences.sweat_delay_ms) {
             saved.preferences.sweat_delay_ms = 3000;
+        }
+        if saved.preferences.rest_reminder.minutes == 0 {
+            saved.preferences.rest_reminder.minutes = RestReminder::default().minutes;
         }
         Self {
             path,
@@ -556,6 +588,7 @@ pub fn set_pet_preference(
                 } else {
                     windows_topmost::cancel_pending_recheck(&desktop);
                 }
+                windows_topmost::ensure_tool_window_style(&window);
             }
         }
         #[cfg(target_os = "macos")]
@@ -605,6 +638,28 @@ pub fn set_pet_preference(
         PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
         PreferenceChange::UpdateMode(value) => file.saved.preferences.update_mode = value,
         PreferenceChange::GazePriority(value) => file.saved.preferences.gaze_priority = value,
+        PreferenceChange::RestReminder(value) => {
+            if value.minutes == 0 {
+                return Err("提醒间隔至少为 1 分钟".into());
+            }
+            let previous = file.saved.preferences.rest_reminder;
+            if value == previous {
+                return Ok(());
+            }
+            file.saved.preferences.rest_reminder = value;
+            if let Err(error) = file.save() {
+                file.saved.preferences.rest_reminder = previous;
+                return Err(error.to_string());
+            }
+            if let Some(task) = file.pending_save.take() {
+                task.abort();
+            }
+            let preferences = file.saved.preferences;
+            drop(file);
+            return app
+                .emit("pet-preferences", preferences)
+                .map_err(|error| error.to_string());
+        }
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
     }
@@ -947,14 +1002,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     let builder = builder.visible_on_all_workspaces(true);
     #[cfg(windows)]
-    let (builder, tray) = {
-        let tray = app
-            .tray_by_id("pet-tray")
-            .expect("Windows tray is configured");
-        // 创建时即指定托盘为 owner：owned window 不会在任务栏注册独立按钮。
-        // 仅靠 WS_EX_TOOLWINDOW 在部分 Windows 版本上不可靠，owner 关系由外壳保证。
-        (builder.owner_raw(tray_owner(&tray)?), tray)
-    };
+    let tray = app
+        .tray_by_id("pet-tray")
+        .expect("Windows tray is configured");
     let window = builder.build()?;
     #[cfg(target_os = "linux")]
     {
@@ -969,12 +1019,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     #[cfg(windows)]
-    {
-        // 任务栏隐藏依赖创建时的 owner 关系（owner_raw），不要在此改动扩展窗口样式：
-        // 设置 WS_EX_TOOLWINDOW 会让窗口无法正常激活，从而使 HTCAPTION 拖动退化成
-        // 拖动轮廓白框，且 SWP_FRAMECHANGED 会造成显示时框架闪烁。
-        clear_window_border(&window);
-    }
+    clear_window_border(&window);
     let result = match position {
         Some(position) if position_is_reachable(&window, position, size) => {
             window.set_position(PhysicalPosition::new(position.x, position.y))
@@ -1023,6 +1068,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(windows)]
     {
+        // Both showing the window and restoring click-through can replace its extended style.
+        windows_topmost::ensure_tool_window_style(&window);
         if initial.always_on_top {
             windows_topmost::reassert_topmost(&window);
         }
@@ -1443,6 +1490,7 @@ fn set_visible(window: &WebviewWindow, desktop: &Desktop, visible: bool) -> taur
         }
         #[cfg(windows)]
         {
+            windows_topmost::ensure_tool_window_style(window);
             if desktop.always_on_top.load(Ordering::Relaxed) {
                 windows_topmost::reset_retry_state();
                 windows_topmost::reassert_topmost(window);
@@ -1602,6 +1650,7 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 window.set_ignore_cursor_events(enabled)?;
                 #[cfg(windows)]
                 {
+                    windows_topmost::ensure_tool_window_style(&window);
                     if desktop.always_on_top.load(Ordering::Relaxed)
                         && desktop.visible.load(Ordering::Relaxed)
                     {
@@ -2022,7 +2071,7 @@ fn sync_pass_through_hover(app: &AppHandle) {
 mod windows_topmost {
     use std::{
         sync::{
-            atomic::{AtomicBool, AtomicU32, Ordering},
+            atomic::{AtomicBool, Ordering},
             Mutex, OnceLock,
         },
         time::{Duration, Instant},
@@ -2030,16 +2079,15 @@ mod windows_topmost {
 
     use tauri::{async_runtime, AppHandle, Manager, WebviewWindow};
     use windows::Win32::{
-        Foundation::{HWND, RECT},
-        System::Threading::GetCurrentThreadId,
+        Foundation::{GetLastError, SetLastError, ERROR_SUCCESS, HWND, RECT},
         UI::{
             Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK},
             WindowsAndMessaging::{
                 GetClassNameW, GetForegroundWindow, GetTopWindow, GetWindow, GetWindowRect,
                 GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetWindowPos,
-                EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GW_HWNDNEXT, HWND_TOPMOST,
-                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINEVENT_OUTOFCONTEXT,
-                WINEVENT_SKIPOWNPROCESS, WS_EX_TOPMOST,
+                EVENT_SYSTEM_FOREGROUND, GWL_EXSTYLE, GW_HWNDNEXT, HWND_TOPMOST, SWP_FRAMECHANGED,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WINEVENT_OUTOFCONTEXT,
+                WINEVENT_SKIPOWNPROCESS, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
             },
         },
     };
@@ -2052,7 +2100,6 @@ mod windows_topmost {
     const MAX_Z_ORDER_WALK: usize = 4096;
 
     static ACTIVE: AtomicBool = AtomicBool::new(false);
-    static MAIN_THREAD_ID: AtomicU32 = AtomicU32::new(0);
     static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
     static FOREGROUND_HOOK: Mutex<Option<isize>> = Mutex::new(None);
     static RETRY_GUARD: Mutex<TopmostRetryGuard> = Mutex::new(TopmostRetryGuard::new());
@@ -2134,6 +2181,53 @@ mod windows_topmost {
         windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(hwnd, GWL_EXSTYLE) as isize
     }
 
+#[cfg(target_pointer_width = "64")]
+    unsafe fn set_ex_style(hwnd: HWND, value: isize) -> isize {
+        windows::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW(hwnd, GWL_EXSTYLE, value)
+    }
+
+    #[cfg(target_pointer_width = "32")]
+    unsafe fn set_ex_style(hwnd: HWND, value: isize) -> isize {
+        windows::Win32::UI::WindowsAndMessaging::SetWindowLongW(hwnd, GWL_EXSTYLE, value as i32)
+            as isize
+    }
+
+    fn apply_tool_window_style(hwnd: HWND) {
+        unsafe {
+            SetLastError(ERROR_SUCCESS);
+            let ex = get_ex_style(hwnd);
+            if ex == 0 {
+                if let Err(error) = GetLastError().ok() {
+                    eprintln!("failed to read pet window extended style: {error}");
+                    return;
+                }
+            }
+            let desired = (ex | (WS_EX_TOOLWINDOW.0 as isize)) & !(WS_EX_APPWINDOW.0 as isize);
+            if desired == ex {
+                return;
+            }
+
+            SetLastError(ERROR_SUCCESS);
+            if set_ex_style(hwnd, desired) == 0 {
+                if let Err(error) = GetLastError().ok() {
+                    eprintln!("failed to set pet window extended style: {error}");
+                    return;
+                }
+            }
+            if let Err(error) = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            ) {
+                eprintln!("failed to refresh pet window frame: {error}");
+            }
+        }
+    }
+
     fn apply_topmost_no_activate(hwnd: HWND) {
         unsafe {
             let _ = SetWindowPos(
@@ -2206,18 +2300,16 @@ mod windows_topmost {
     }
 
     fn run_on_window_thread(window: &WebviewWindow, action: impl FnOnce(HWND) + Send + 'static) {
-        let Ok(hwnd) = window.hwnd() else {
-            return;
-        };
-        let raw = hwnd.0 as isize;
-        let main_tid = MAIN_THREAD_ID.load(Ordering::Relaxed);
-        if main_tid != 0 && unsafe { GetCurrentThreadId() } == main_tid {
-            action(HWND(raw as *mut _));
-        } else {
-            let _ = window.run_on_main_thread(move || {
-                action(HWND(raw as *mut _));
-            });
-        }
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if let Ok(hwnd) = target.hwnd() {
+                action(hwnd);
+            }
+        });
+    }
+
+    pub fn ensure_tool_window_style(window: &WebviewWindow) {
+        run_on_window_thread(window, apply_tool_window_style);
     }
 
     pub fn reassert_topmost(window: &WebviewWindow) {
@@ -2287,7 +2379,6 @@ mod windows_topmost {
     }
 
     pub fn install(app: AppHandle) {
-        MAIN_THREAD_ID.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
         let _ = APP_HANDLE.set(app);
         ACTIVE.store(true, Ordering::Release);
         let Ok(mut slot) = FOREGROUND_HOOK.lock() else {
@@ -2322,14 +2413,9 @@ mod windows_topmost {
             .ok()
             .and_then(|mut slot| slot.take());
         if let Some(raw) = hook {
-            let main_tid = MAIN_THREAD_ID.load(Ordering::Relaxed);
-            if main_tid != 0 && unsafe { GetCurrentThreadId() } == main_tid {
+            let _ = app.run_on_main_thread(move || {
                 let _ = unsafe { UnhookWinEvent(HWINEVENTHOOK(raw as *mut _)) };
-            } else {
-                let _ = app.run_on_main_thread(move || {
-                    let _ = unsafe { UnhookWinEvent(HWINEVENTHOOK(raw as *mut _)) };
-                });
-            }
+            });
         }
     }
 
@@ -2442,11 +2528,18 @@ mod tests {
         let legacy: SavedSettings = serde_json::from_str("{}").unwrap();
         assert!(!legacy.click_through);
         assert_eq!(legacy.preferences.update_mode, UpdateMode::Manual);
+        assert_eq!(legacy.preferences.rest_reminder, RestReminder::default());
         assert_eq!(legacy.ignored_update_version, None);
 
+        let rest_reminder = RestReminder {
+            enabled: true,
+            minutes: 45,
+            condition: RestReminderCondition::Interval,
+        };
         let saved = SavedSettings {
             preferences: Preferences {
                 update_mode: UpdateMode::Auto,
+                rest_reminder,
                 ..Default::default()
             },
             click_through: true,
@@ -2457,6 +2550,7 @@ mod tests {
         let decoded: SavedSettings = serde_json::from_slice(&encoded).unwrap();
         assert!(decoded.click_through);
         assert_eq!(decoded.preferences.update_mode, UpdateMode::Auto);
+        assert_eq!(decoded.preferences.rest_reminder, rest_reminder);
         assert_eq!(decoded.ignored_update_version.as_deref(), Some("0.2.0"));
     }
 

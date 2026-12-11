@@ -301,8 +301,12 @@ export function cheekRubPoseAt(elapsedMs: number): CheekRubPose {
   };
 }
 
+export function cheekRubExitDuration(from: CheekRubPose): number {
+  return from.armLift > 0.15 ? cheekRubExitMs : 260;
+}
+
 export function cheekRubExitPoseAt(exitElapsedMs: number, from: CheekRubPose): CheekRubPose | null {
-  const duration = from.armLift > 0.15 ? cheekRubExitMs : 260;
+  const duration = cheekRubExitDuration(from);
   if (exitElapsedMs >= duration) return null;
 
   const p = clamp(exitElapsedMs / duration, 0, 1);
