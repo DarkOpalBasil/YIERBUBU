@@ -78,6 +78,14 @@ pub enum UpdateMode {
     Auto,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GazePriority {
+    #[default]
+    Keyboard,
+    Mouse,
+}
+
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Preferences {
@@ -92,6 +100,7 @@ struct Preferences {
     sweat_wipe: bool,
     keyboard_layout: KeyboardLayout,
     update_mode: UpdateMode,
+    gaze_priority: GazePriority,
 }
 
 impl Default for Preferences {
@@ -108,6 +117,7 @@ impl Default for Preferences {
             sweat_wipe: false,
             keyboard_layout: KeyboardLayout::default(),
             update_mode: UpdateMode::Manual,
+            gaze_priority: GazePriority::Keyboard,
         }
     }
 }
@@ -126,6 +136,7 @@ pub enum PreferenceChange {
     SweatWipe(bool),
     KeyboardLayout(KeyboardLayout),
     UpdateMode(UpdateMode),
+    GazePriority(GazePriority),
     #[cfg(target_os = "macos")]
     OverFullscreen(bool),
 }
@@ -386,6 +397,51 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
     }
 }
 
+/// 桌面光标在窗口内的归一化坐标（0–1），窗口外返回 None。
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct CursorPosition {
+    x: f64,
+    y: f64,
+}
+
+/// 读取系统光标相对桌宠窗口的位置，供「注视优先级：鼠标」时视线跟随真实光标。
+#[tauri::command]
+pub fn get_cursor_position(window: WebviewWindow) -> Option<CursorPosition> {
+    let cursor = window.cursor_position().ok()?;
+    let origin = window.inner_position().ok()?;
+    let size = window.inner_size().ok()?;
+    #[cfg(target_os = "macos")]
+    let (cursor_x, cursor_y, origin_x, origin_y, width, height) = {
+        let window_scale = window.scale_factor().ok()?;
+        let cursor_scale = window
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .map(|monitor| monitor.scale_factor())
+            .unwrap_or(window_scale);
+        let cursor = cursor.to_logical::<f64>(cursor_scale);
+        let origin = origin.to_logical::<f64>(window_scale);
+        let size = size.to_logical::<f64>(window_scale);
+        (cursor.x, cursor.y, origin.x, origin.y, size.width, size.height)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (cursor_x, cursor_y, origin_x, origin_y, width, height) = (
+        cursor.x,
+        cursor.y,
+        f64::from(origin.x),
+        f64::from(origin.y),
+        f64::from(size.width),
+        f64::from(size.height),
+    );
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    Some(CursorPosition {
+        x: (cursor_x - origin_x) / width,
+        y: (cursor_y - origin_y) / height,
+    })
+}
+
 #[tauri::command]
 pub async fn set_autostart(
     window: WebviewWindow,
@@ -548,6 +604,7 @@ pub fn set_pet_preference(
         PreferenceChange::SweatWipe(value) => file.saved.preferences.sweat_wipe = value,
         PreferenceChange::KeyboardLayout(value) => file.saved.preferences.keyboard_layout = value,
         PreferenceChange::UpdateMode(value) => file.saved.preferences.update_mode = value,
+        PreferenceChange::GazePriority(value) => file.saved.preferences.gaze_priority = value,
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
     }
@@ -589,6 +646,7 @@ pub fn set_pet_preference(
             | PreferenceChange::SweatDelayMs(_)
             | PreferenceChange::SweatWipe(_)
             | PreferenceChange::KeyboardLayout(_)
+            | PreferenceChange::GazePriority(_)
     ) {
         app.emit("pet-preferences", preferences)
             .map_err(|error| error.to_string())?;

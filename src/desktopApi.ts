@@ -9,6 +9,9 @@ interface PetWindow {
 
 export type UpdateMode = 'manual' | 'auto';
 
+// 注视优先级：键盘优先时视线跟随正在敲的键；鼠标优先时视线跟随移动/点击的鼠标。
+export type GazePriority = 'keyboard' | 'mouse';
+
 export interface PetPreferences {
   character: Character;
   scale: number;
@@ -23,6 +26,7 @@ export interface PetPreferences {
   sweatWipe: boolean;
   keyboardLayout: KeyboardLayout;
   updateMode: UpdateMode;
+  gazePriority: GazePriority;
 }
 
 export type PreferenceChange =

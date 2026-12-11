@@ -40,6 +40,7 @@ fn main() {
         .setup(desktop::setup)
         .invoke_handler(tauri::generate_handler![
             desktop::get_pet_settings,
+            desktop::get_cursor_position,
             desktop::set_pet_preference,
             desktop::set_autostart,
             desktop::open_pet_settings,

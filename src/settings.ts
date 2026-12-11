@@ -3,6 +3,7 @@ import {
   formatVersion,
   tauri,
   type AutostartState,
+  type GazePriority,
   type LinuxInputStatus,
   type MacosInputStatus,
   type ManualCheckResult,
@@ -44,6 +45,7 @@ const ranges: ReadonlyArray<{ kind: RangeKind; input: HTMLInputElement; output: 
 }));
 const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
 const keyboardLayout = document.querySelector<HTMLSelectElement>('#keyboard-layout')!;
+const gazePriority = document.querySelector<HTMLSelectElement>('#gaze-priority')!;
 const autostartInput = document.querySelector<HTMLInputElement>('#autostart')!;
 const autostartGameModeRow = document.querySelector<HTMLDivElement>('#autostart-game-mode-row')!;
 const autostartGameModeInput = document.querySelector<HTMLInputElement>('#autostart-game-mode')!;
@@ -85,6 +87,10 @@ let saving = Promise.resolve();
 
 function isUpdateMode(value: string): value is UpdateMode {
   return value === 'manual' || value === 'auto';
+}
+
+function isGazePriority(value: string): value is GazePriority {
+  return value === 'keyboard' || value === 'mouse';
 }
 
 function showUpdateMessage(text: string, tone: 'info' | 'error'): void {
@@ -173,6 +179,7 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
   deviceDirection.value = String(preferences.devicesFacePet);
   keyboardLayout.value = isKeyboardLayout(preferences.keyboardLayout)
     ? preferences.keyboardLayout : defaultKeyboardLayout;
+  gazePriority.value = isGazePriority(preferences.gazePriority) ? preferences.gazePriority : 'keyboard';
   updateModeSelect.value = isUpdateMode(preferences.updateMode) ? preferences.updateMode : 'manual';
   macosOverFullscreen.hidden = overFullscreen === undefined;
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')) {
@@ -301,6 +308,9 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
   if (input === deviceDirection) return { kind: 'devicesFacePet', value: deviceDirection.value === 'true' };
   if (input === keyboardLayout && isKeyboardLayout(keyboardLayout.value)) {
     return { kind: 'keyboardLayout', value: keyboardLayout.value };
+  }
+  if (input === gazePriority && isGazePriority(gazePriority.value)) {
+    return { kind: 'gazePriority', value: gazePriority.value };
   }
   if (!(input instanceof HTMLInputElement)) return;
   switch (input.name) {
