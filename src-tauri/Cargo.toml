@@ -1,6 +1,6 @@
 [package]
 name = "yierbubu"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [build-dependencies]
@@ -20,7 +20,9 @@ tauri-plugin-autostart = "2"
 
 [target.'cfg(windows)'.dependencies]
 tao = "=0.37.3"
+tauri-runtime = "2.12.4"
 webview2-com = "0.39.1"
+wry = { version = "0.57.4", default-features = false }
 windows = { version = "0.62", features = [
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_Foundation",

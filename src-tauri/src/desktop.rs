@@ -1018,14 +1018,27 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     config.height = size.height;
     config.always_on_top = initial.always_on_top;
     config.visible = false;
-    let builder = WebviewWindowBuilder::from_config(app, &config)?;
-    #[cfg(target_os = "macos")]
-    let builder = builder.visible_on_all_workspaces(true);
     #[cfg(windows)]
     let tray = app
         .tray_by_id("pet-tray")
         .expect("Windows tray is configured");
-    let window = builder.build()?;
+    #[cfg(windows)]
+    let window = {
+        const STAGE: &str = "create main window and WebView2";
+        crate::game_mode::log_startup(STAGE, "begin");
+        let window = WebviewWindowBuilder::from_config(app, &config)
+            .and_then(WebviewWindowBuilder::build)
+            .unwrap_or_else(|error| crate::game_mode::fail_startup(STAGE, &error));
+        crate::game_mode::log_startup(STAGE, "ok");
+        window
+    };
+    #[cfg(not(windows))]
+    let window = {
+        let builder = WebviewWindowBuilder::from_config(app, &config)?;
+        #[cfg(target_os = "macos")]
+        let builder = builder.visible_on_all_workspaces(true);
+        builder.build()?
+    };
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::{BinExt, WidgetExt};
@@ -1034,9 +1047,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         if let Some(content) = window.gtk_window()?.child() {
             content.set_size_request(1, 1);
         }
-        if !crate::pet_input::linux::is_wayland() {
-            crate::linux_presentation::install(&window)?;
-        }
+        crate::linux_presentation::install(&window, !crate::pet_input::linux::is_wayland())?;
     }
     #[cfg(windows)]
     clear_window_border(&window);
@@ -1102,8 +1113,6 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(error) => eprintln!("failed to start Windows background input: {error}"),
     }
-    #[cfg(windows)]
-    crate::windows_autostart::sync_elevated_task_path_if_needed();
     #[cfg(target_os = "macos")]
     macos::sync(app.handle(), macos_input_paused);
     if let Ok(position) = window.outer_position() {

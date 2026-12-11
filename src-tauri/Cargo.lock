@@ -5412,7 +5412,7 @@ dependencies = [
 
 [[package]]
 name = "yierbubu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "gtk",
@@ -5427,10 +5427,12 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tauri-runtime",
  "tokio",
  "webkit2gtk",
  "webview2-com",
  "windows",
+ "wry",
  "x11-dl",
 ]
 
