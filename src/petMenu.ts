@@ -190,6 +190,15 @@ interactMenu.addEventListener('pointerenter', () => {
   closeTimer = undefined;
 });
 
+// 互动二级菜单里的直接动作项（如「随机动作」）：点击即执行并关闭菜单。
+for (const item of interactMenu.querySelectorAll<HTMLButtonElement>('[data-action]')) {
+  item.addEventListener('pointerenter', () => {
+    clearTimers();
+    closeCategoryMenu();
+  });
+  item.addEventListener('click', () => dismiss(item.dataset.action));
+}
+
 for (const trigger of categoryTriggers) {
   const category = trigger.dataset.category as CategoryId | undefined;
   if (!category) continue;

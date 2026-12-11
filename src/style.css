@@ -221,7 +221,8 @@ h1 {
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-  --key-rise: min(10cqw, 64px);
+  --projection-scale: 1;
+  --key-rise: calc(min(10cqw, 64px) * var(--projection-scale));
 }
 
 #rest-reminder-acknowledge {

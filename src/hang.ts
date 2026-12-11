@@ -22,7 +22,7 @@ const sources = {
 } as const satisfies Record<Character, string>;
 
 interface HangSheet {
-  frames: CanvasImageSource[] | null;
+  frames: ImageBitmap[] | null;
   image: HTMLImageElement | null;
 }
 
@@ -41,6 +41,8 @@ function sheetFor(character: Character): HangSheet {
   if (!sheet) {
     sheet = { frames: null, image: null };
     sheets.set(character, sheet);
+    // 首帧兜底：即使解码尚未完成，也能先显示一张静态图，避免拖拽时空白。
+    loadFallback(sheet, character);
     if (typeof ImageDecoder === 'function') {
       void (async () => {
         try {
@@ -52,17 +54,19 @@ function sheetFor(character: Character): HangSheet {
           const track = decoder.tracks.selectedTrack;
           if (!track) return;
           const count = Math.min(frameCount, track.frameCount);
-          const frames: CanvasImageSource[] = [];
+          const frames: ImageBitmap[] = [];
           for (let index = 0; index < count; index += 1) {
-            frames.push((await decoder.decode({ frameIndex: index })).image);
+            const result = await decoder.decode({ frameIndex: index });
+            // 转成不可变 ImageBitmap：独立于解码缓冲区，避免后续解码覆盖已存帧导致闪回/抖动；
+            // 同时 ImageBitmap 在 Canvas2D 中必定可绘制（VideoFrame 在部分版本绘制失败）。
+            frames.push(await createImageBitmap(result.image));
+            result.image.close();
           }
           sheet.frames = frames;
         } catch {
-          loadFallback(sheet, character);
+          // createImageBitmap 或解码失败时保留首帧兜底静态图。
         }
       })();
-    } else {
-      loadFallback(sheet, character);
     }
   }
   return sheet;

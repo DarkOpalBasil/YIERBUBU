@@ -30,6 +30,8 @@ export interface PetPreferences {
   opacity: number;
   alwaysOnTop: boolean;
   keyProjection: boolean;
+  // 按键投影升起高度百分比（相对默认值）。
+  projectionHeight: number;
   devicesFacePet: boolean;
   // 流汗/皱眉触发参数：每秒按键数阈值 与 连续时长（毫秒）。
   sweatRatePerSec: number;

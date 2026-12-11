@@ -201,7 +201,8 @@ function pickShortIdle(character: Character): ShortIdleKind {
   return available[available.length - 1];
 }
 
-// 右键「随机动作」：在当前角色可播放的动作里加权随机（补妆仅一二、抠鼻屎仅布布）。
+// 右键「随机动作」：在当前角色可播放的全部动作里加权随机（补妆仅一二、抠鼻屎仅布布）。
+// 自动待机权重为 0 的动作（如吃泡面、吃鸡腿）在这里至少给 1，保证随机动作能覆盖全部动作。
 function pickRandomIdle(character: Character): IdleKind {
   const available: { kind: IdleKind; weight: number }[] = [
     { kind: 'fishing', weight: 1 },
@@ -210,7 +211,7 @@ function pickRandomIdle(character: Character): IdleKind {
   for (const kind of shortIdleKinds) {
     const action = shortIdleActions[kind];
     if ('ready' in action && !action.ready(character)) continue;
-    available.push({ kind, weight: action.weight });
+    available.push({ kind, weight: Math.max(1, action.weight) });
   }
   let draw = Math.random() * available.reduce((total, entry) => total + entry.weight, 0);
   for (const entry of available) {
@@ -368,12 +369,16 @@ async function startBearScene(
   let exitStartedAt: number | null = null;
   // 拖拽期间整个场景只显示「挂钩悬挂」动效，挂钩顶部中心即鼠标位置。
   let dragStartedAt: number | null = null;
+  // 非角色区域按下时的起点：移动超过阈值才启动拖拽，单击（无移动）不拖窗口。
+  let pendingDragStart: MousePosition | null = null;
   let nativeFrameEnabled = true;
   let nativeFrameVisible = false;
   let nativeFrameTimer: number | undefined;
   let nativeFramePending = false;
   let nativeFrameDirty = false;
   let projectionEnabled = projectionControl.checked;
+  // 按键投影升起高度（相对默认值的百分比，100 = 设计值）。
+  let projectionHeight = 100;
   let gazePriority: GazePriority = 'keyboard';
   let restPreferences = defaultRestReminder;
   const depths = new Map<KeyPlacement, number>();
@@ -462,6 +467,11 @@ async function startBearScene(
     applySceneOpacity();
   }
 
+  // 加载设置时 applyProjectionHeight / setBaseOpacity 会触发 scheduleMotion -> isHidden，
+  // 这两个状态必须先于设置读取初始化，否则会因暂时性死区抛错并中断整段设置应用。
+  let windowVisible = true;
+  let frameId: number | null = null;
+
   if (tauri) {
     const { core } = tauri;
     try {
@@ -478,6 +488,7 @@ async function startBearScene(
       }
       character = settings.preferences.character;
       projectionEnabled = settings.preferences.keyProjection;
+      applyProjectionHeight(settings.preferences.projectionHeight ?? 80);
       gazePriority = settings.preferences.gazePriority ?? 'keyboard';
       restPreferences = settings.preferences.restReminder ?? defaultRestReminder;
       workstation.devicesFacePet = settings.preferences.devicesFacePet;
@@ -515,7 +526,6 @@ async function startBearScene(
   let gazeKey: KeyPlacement | undefined;
   let entranceStartedAt: number | null = performance.now();
   let hideStartedAt: number | null = null;
-  let windowVisible = true;
   function isHidden(): boolean {
     return document.hidden || !windowVisible;
   }
@@ -551,7 +561,6 @@ async function startBearScene(
   let rightMainUntil = -Infinity;
   let typingIdleTimer: number | undefined;
   let typingLean = 0;
-  let frameId: number | null = null;
   let previousTime = 0;
   // 打字频率：保留最近按键时间戳（滚动窗口内计数即“每秒按键数”）。
   const keyTimes: number[] = [];
@@ -724,7 +733,18 @@ async function startBearScene(
 
   function setProjectionEnabled(enabled: boolean): void {
     projectionEnabled = enabled;
-    if (!enabled) clearKeyProjections();
+    if (!enabled) {
+      clearKeyProjections();
+      clearMouseClickEffects();
+    }
+  }
+
+  function applyProjectionHeight(percent: number): void {
+    projectionHeight = percent;
+    // CSS 光柱与浮起键帽的升起高度按百分比缩放（100% = 原设计高度）。
+    projectionLayer.style.setProperty('--projection-scale', String(percent / 100));
+    // 画布路径的浮起高度从本帧起使用新值。
+    scheduleMotion();
   }
 
   function setKeyboardLayout(next: KeyboardLayout): void {
@@ -826,6 +846,23 @@ async function startBearScene(
     beginIdleExit(now);
     scheduleIdleTick(now);
     scheduleMotion();
+  }
+
+  // 键盘打断主动触发的动作：立即收起动作（不走退场动画），让按键马上得到反馈。
+  // 以「是否有手动动作在进行」为准（activeIdle.manual / 手动退场 / lockedIdle 任一），
+  // 避免 lockedIdle 与手动状态不同步时打断失效。
+  function interruptManualAction(): boolean {
+    if (!lockedIdle && !isManualInteractionActive()) return false;
+    lockedIdle = null;
+    activeIdle = null;
+    idleExit = null;
+    pendingSleep = false;
+    clearKeyProjections();
+    clearMouseClickEffects();
+    updateSceneLabel();
+    scheduleIdleTick(performance.now());
+    scheduleMotion();
+    return true;
   }
 
   function beginIdleExit(now: number, queueSleep = false, keepManual = true): void {
@@ -936,7 +973,7 @@ async function startBearScene(
       if (canvasProjections.length) {
         ctx.save();
         ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
-        drawCanvasKeyProjections(ctx, canvasProjections, performance.now());
+        drawCanvasKeyProjections(ctx, canvasProjections, performance.now(), projectionHeight / 100);
         ctx.restore();
       }
       // Replace the entire visible bitmap, including transparent pixels.
@@ -1278,7 +1315,7 @@ async function startBearScene(
   }
 
   function recordActivity(): void {
-    if (inputEnabled && !lockedIdle) wakeFromIdle();
+    if (inputEnabled) wakeFromIdle();
   }
 
   // 记录鼠标输入时间，用于「注视优先级：鼠标」时判定是否优先注视光标。
@@ -1508,7 +1545,13 @@ async function startBearScene(
       mouseButtonsMoving ||= motion.completingTap || motion.progress !== held;
     }
 
-    const handsMoving = updateScene(seconds);
+    // 拖拽时只绘制悬挂帧，跳过完整场景姿态计算，但仍需每帧 render() 驱动悬挂动画。
+    let handsMoving = false;
+    if (dragStartedAt !== null) {
+      render();
+    } else {
+      handsMoving = updateScene(seconds);
+    }
     const idleEntering = !isHidden() && activeIdle !== null
       && time - activeIdle.startedAt < idleEnterDuration(activeIdle.kind);
     if ((!isHidden() && (canvasProjections.length || mouseClickEffects.length || keysMoving || mouseButtonsMoving || handsMoving || sweat || idleExit || idleEntering || pendingSleep || characterSwitch || entranceStartedAt !== null))
@@ -1655,14 +1698,25 @@ async function startBearScene(
     scheduleMotion();
   }
 
-  // 双击桌宠播放随机动作。
+  // 双击桌宠：动作播放中则停止当前动作；闲置时随机播放一个动作。
+  // 双击不依赖落点，避免在角色外双击被误判为拖拽。
   canvas.addEventListener('dblclick', (event) => {
-    if (event.button === 0 && characterTaps >= 2 && isOnCharacter(scenePoint(event))) playRandomAction();
+    if (event.button !== 0) return;
+    pendingDragStart = null;
+    if (dragStartedAt !== null) endPetDragging();
+    if (interruptManualAction()) {
+      // 正在播放主动触发的动作：双击仅停止，不再切到新动作。
+      characterTaps = 0;
+      return;
+    }
+    playRandomAction();
     characterTaps = 0;
   });
 
   window.addEventListener('keydown', (event) => {
-    if (!inputEnabled || lockedIdle || exitStartedAt !== null) return;
+    if (!inputEnabled || exitStartedAt !== null) return;
+    // 主动触发的动作播放期间，键盘输入可以打断：立即收起当前动作，再照常处理按键。
+    interruptManualAction();
     recordActivity();
     if (isManualInteractionActive()) return;
     if (event.target instanceof Element && header.contains(event.target)
@@ -1674,7 +1728,8 @@ async function startBearScene(
   });
 
   window.addEventListener('keyup', (event) => {
-    if (!inputEnabled || lockedIdle || exitStartedAt !== null) return;
+    if (!inputEnabled || exitStartedAt !== null) return;
+    // 结束了锁定动作后，松键仍需正常释放，避免按键卡在按下状态。
     recordActivity();
     const source = `key:${event.code}`;
     if (!inputs.has(source)) return;
@@ -1706,7 +1761,8 @@ async function startBearScene(
       if (!motion.held) {
         motion.held = true;
         motion.completingTap = true;
-        if (!fishingFrameVisible && !characterSwitch && entranceStartedAt === null && exitStartedAt === null) {
+        // 鼠标点击波纹属于「按键投影」的一部分，开关关闭时不显示（鼠标本体视觉不受影响）。
+        if (projectionEnabled && !fishingFrameVisible && !characterSwitch && entranceStartedAt === null && exitStartedAt === null) {
           addMouseClickEffect(mouseClickEffects, button, mouse, workstation.devicesFacePet, performance.now());
         }
         status.textContent = `${character}点击鼠标${mouseButtonLabels[button]}`;
@@ -1738,6 +1794,12 @@ async function startBearScene(
   }
 
   window.addEventListener('pointermove', (event) => {
+    // 非角色区域按下后：移动超过阈值才启动拖拽（单击不拖窗口）。
+    if (pendingDragStart && (event.buttons & 1) && movedPastTap(event, pendingDragStart)) {
+      pendingDragStart = null;
+      startPetDragging();
+      return;
+    }
     if (characterPress?.pointerId === event.pointerId) {
       if (!(event.buttons & 1)) cancelCharacterPress();
       else if (!movedPastTap(event, characterPress.start)) return;
@@ -1749,10 +1811,11 @@ async function startBearScene(
       }
     }
     if (event.pointerType !== 'mouse' || !inputEnabled) return;
-    // 随机动作播放期间忽略鼠标移动，不打断动作。
-    if (lockedIdle) return;
+    // 先记录活动并唤醒：闲置自动动作（非手动）应被鼠标移动打断（wakeFromIdle 内部只跳过手动动作）。
     noteMouseInput();
     recordActivity();
+    // 手动触发的动作播放期间忽略鼠标移动姿态，不打断动作。
+    if (lockedIdle) return;
     if (isManualInteractionActive()) return;
     if (cheekPinchGesture?.pointerId === event.pointerId) {
       if ((event.buttons & 1) === 0) {
@@ -1943,13 +2006,24 @@ async function startBearScene(
 
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || (event.ctrlKey && navigator.platform.startsWith('Mac')) || exitStartedAt !== null) return;
+    // 休息提醒激活期间（揉脸 / 收起 / 伸懒腰全过程）：整只桌宠任意位置点击都命中，
+    // 完全禁止拖拽。揉脸阶段的点击用于响应伸懒腰并重置计时；收起 / 伸懒腰阶段只吞掉点击。
+    if (event.isPrimary && restReminder) {
+      characterTaps = 0;
+      if (restReminder.phase === 'rubbing') {
+        dismissRestReminder(performance.now(), true);
+        render();
+      }
+      return;
+    }
+    // 主动触发的动作播放期间：单击不打断、也不允许拖拽；双击由 dblclick 处理，键盘另行打断。
     if (lockedIdle) {
       characterTaps = 0;
-      endLockedIdle(performance.now());
       return;
     }
     if (!inputEnabled || isManualInteractionActive()) {
-      if (event.isPrimary) startPetDragging();
+      // 退场动画等过渡期间同样延迟拖拽，避免双击被拖拽吞掉。
+      if (event.isPrimary) pendingDragStart = { x: event.clientX, y: event.clientY };
       return;
     }
     const point = scenePoint(event);
@@ -1990,7 +2064,9 @@ async function startBearScene(
       } else if (event.isPrimary) {
         resetMouseButtons();
         clearMouseClickEffects(80);
-        startPetDragging();
+        // 记录按下位置，等指针移动超过阈值再启动拖拽（见 pointermove）。
+        // 单击空白不再立即拖窗口，从而不会吞掉双击；双击由 dblclick 处理。
+        pendingDragStart = { x: event.clientX, y: event.clientY };
       }
       return;
     }
@@ -2003,6 +2079,7 @@ async function startBearScene(
     }
   });
   const endPointer = (event: PointerEvent) => {
+    if (event.button === 0) pendingDragStart = null;
     if (characterPress?.pointerId === event.pointerId) {
       const taps = event.type === 'pointerup' && event.button === 0 && !movedPastTap(event, characterPress.start)
         && isOnCharacter(scenePoint(event)) ? characterTaps + 1 : 0;
@@ -2099,7 +2176,8 @@ async function startBearScene(
     void petWindow.listen<PetPreferences>('pet-preferences', ({ payload }) => {
       setBaseOpacity(payload.opacity);
       applySweatSettings(payload);
-      if (workstation.devicesFacePet !== payload.devicesFacePet) {
+      if (typeof payload.devicesFacePet === 'boolean'
+        && workstation.devicesFacePet !== payload.devicesFacePet) {
         workstation.devicesFacePet = payload.devicesFacePet;
         const home = mouseHomeFor(workstation.keyboardLayout);
         mouse.x = 2 * home.x - mouse.x;
@@ -2112,6 +2190,8 @@ async function startBearScene(
         updateHand(right, null, 0);
         clearTypingIdle();
         scheduleMotion();
+        // 立即重绘一次，确保方向切换当帧即反映到键盘/鼠标朝向。
+        render();
       }
       if (isKeyboardLayout(payload.keyboardLayout)) {
         setKeyboardLayout(payload.keyboardLayout);
@@ -2122,6 +2202,9 @@ async function startBearScene(
         scheduleMotion();
       }
       setProjectionEnabled(payload.keyProjection);
+      if (payload.projectionHeight !== undefined && payload.projectionHeight !== projectionHeight) {
+        applyProjectionHeight(payload.projectionHeight);
+      }
       selectCharacter(payload.character);
       setRestPreferences(payload.restReminder);
     });
@@ -2137,8 +2220,15 @@ async function startBearScene(
     });
     void petWindow.listen<PetAction>('pet-input', ({ payload }) => {
       if (payload.kind === 'reset') nativeMouse = false;
-    if (!inputEnabled || lockedIdle || isHidden() || exitStartedAt !== null) return;
+      if (!inputEnabled || isHidden() || exitStartedAt !== null) return;
+      // 动作播放期间：键盘输入可以打断（立即收起动作）。
+      if (payload.kind === 'key' || payload.kind === 'backgroundKey') {
+        interruptManualAction();
+      }
+      // 先记录活动并唤醒：闲置自动动作（非手动）应被鼠标打断；手动动作在 wakeFromIdle 内被跳过。
       if (payload.kind !== 'reset') recordActivity();
+      // 手动触发的动作播放期间忽略鼠标姿态，不打断动作。
+      if (lockedIdle) return;
       if (isManualInteractionActive()) return;
       if (payload.kind === 'mouse') {
         nativeMouse = true;

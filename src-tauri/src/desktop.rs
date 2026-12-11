@@ -29,6 +29,8 @@ const SCALE_RANGE: std::ops::RangeInclusive<u16> = 25..=150;
 const OPACITY_RANGE: std::ops::RangeInclusive<u16> = 10..=100;
 const SWEAT_RATE_RANGE: std::ops::RangeInclusive<u16> = 1..=15;
 const SWEAT_DELAY_RANGE: std::ops::RangeInclusive<u16> = 500..=10000;
+// 按键投影升起高度百分比（相对默认值）。
+const PROJECTION_HEIGHT_RANGE: std::ops::RangeInclusive<u16> = 30..=160;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 const PASS_THROUGH_POLL_INTERVAL: Duration = Duration::from_millis(50);
 #[cfg(any(windows, target_os = "macos"))]
@@ -120,6 +122,7 @@ struct Preferences {
     opacity: u16,
     always_on_top: bool,
     key_projection: bool,
+    projection_height: u16,
     devices_face_pet: bool,
     sweat_rate_per_sec: u16,
     sweat_delay_ms: u16,
@@ -138,6 +141,8 @@ impl Default for Preferences {
             opacity: 100,
             always_on_top: true,
             key_projection: false,
+            projection_height: 80,
+            // 默认键鼠正面朝向使用者；旧字段名表示是否朝向桌宠，因此默认 false。
             devices_face_pet: false,
             sweat_rate_per_sec: 4,
             sweat_delay_ms: 3000,
@@ -158,6 +163,7 @@ pub enum PreferenceChange {
     Opacity(u16),
     AlwaysOnTop(bool),
     KeyProjection(bool),
+    ProjectionHeight(u16),
     DevicesFacePet(bool),
     SweatRatePerSec(u16),
     SweatDelayMs(u16),
@@ -220,6 +226,9 @@ if !SWEAT_RATE_RANGE.contains(&saved.preferences.sweat_rate_per_sec) {
         }
         if !SWEAT_DELAY_RANGE.contains(&saved.preferences.sweat_delay_ms) {
             saved.preferences.sweat_delay_ms = 3000;
+        }
+        if !PROJECTION_HEIGHT_RANGE.contains(&saved.preferences.projection_height) {
+            saved.preferences.projection_height = 80;
         }
         if saved.preferences.rest_reminder.minutes == 0 {
             saved.preferences.rest_reminder.minutes = RestReminder::default().minutes;
@@ -615,6 +624,15 @@ pub fn set_pet_preference(
         }
         PreferenceChange::AlwaysOnTop(value) => file.saved.preferences.always_on_top = value,
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
+        PreferenceChange::ProjectionHeight(value) => {
+            if !PROJECTION_HEIGHT_RANGE.contains(&value) {
+                return Err("投影高度需在 30% 到 160% 之间".into());
+            }
+            if file.saved.preferences.projection_height == value {
+                return Ok(());
+            }
+            file.saved.preferences.projection_height = value;
+        }
         PreferenceChange::DevicesFacePet(value) => file.saved.preferences.devices_face_pet = value,
         PreferenceChange::SweatRatePerSec(value) => {
             if !SWEAT_RATE_RANGE.contains(&value) {
@@ -668,6 +686,7 @@ pub fn set_pet_preference(
         change,
         PreferenceChange::Scale(_)
             | PreferenceChange::Opacity(_)
+            | PreferenceChange::ProjectionHeight(_)
             | PreferenceChange::SweatRatePerSec(_)
             | PreferenceChange::SweatDelayMs(_)
     ) {
@@ -696,6 +715,7 @@ pub fn set_pet_preference(
         PreferenceChange::Character(_)
             | PreferenceChange::Opacity(_)
             | PreferenceChange::KeyProjection(_)
+            | PreferenceChange::ProjectionHeight(_)
             | PreferenceChange::DevicesFacePet(_)
             | PreferenceChange::SweatRatePerSec(_)
             | PreferenceChange::SweatDelayMs(_)

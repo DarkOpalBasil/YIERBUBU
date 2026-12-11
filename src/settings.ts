@@ -24,7 +24,7 @@ const updateCheckAction = document.querySelector<HTMLButtonElement>('#update-che
 const updateCheckLatest = document.querySelector<HTMLSpanElement>('#update-check-latest')!;
 const updateMessage = document.querySelector<HTMLParagraphElement>('#update-message')!;
 const updateModeSelect = document.querySelector<HTMLSelectElement>('#update-mode')!;
-type RangeKind = 'scale' | 'opacity' | 'sweatRatePerSec' | 'sweatDelayMs';
+type RangeKind = 'scale' | 'opacity' | 'sweatRatePerSec' | 'sweatDelayMs' | 'projectionHeight';
 const percentFormat = (v: number) => `${v}%`;
 // 毫秒滑块显示成秒，最多一位小数（500ms → 0.5 秒，3000ms → 3 秒）。
 const msFormat = (v: number) => {
@@ -37,13 +37,14 @@ const ranges: ReadonlyArray<{ kind: RangeKind; input: HTMLInputElement; output: 
   'opacity',
   'sweatRatePerSec',
   'sweatDelayMs',
+  'projectionHeight',
 ] as const).map((kind: RangeKind) => ({
   kind,
   input: document.querySelector<HTMLInputElement>(`#pet-${kind}`)!,
   output: document.querySelector<HTMLOutputElement>(`#${kind}-value`)!,
-  format: kind === 'scale' || kind === 'opacity' ? percentFormat
+  format: kind === 'scale' || kind === 'opacity' || kind === 'projectionHeight' ? percentFormat
     : kind === 'sweatRatePerSec' ? rateFormat
-    : msFormat,
+      : msFormat,
 }));
 const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
 const keyboardLayout = document.querySelector<HTMLSelectElement>('#keyboard-layout')!;
@@ -183,8 +184,16 @@ function showAutostartStatus(message: string, tone?: 'error'): void {
 function updateRestReminderOptions(): void {
   restReminderOptions.disabled = !restReminderEnabled.checked;
   restReminderRule.textContent = restReminderCondition.value === 'interval'
-    ? '按设定间隔提醒，摸鱼时继续计时。'
-    : '转椅摸鱼或偷偷玩手机时，重新计时。';
+    ? '按设定间隔定时提醒，摸鱼也会计时。'
+    : '触发摸鱼或偷偷玩手机时，重新计时。';
+}
+
+const projectionHeightRow = ranges.find(range => range.kind === 'projectionHeight')!;
+function updateProjectionHeightEnabled(): void {
+  // 投影关闭时高度滑块置灰，避免误导。
+  const keyProjectionInput = form.querySelector<HTMLInputElement>('input[name="keyProjection"]');
+  const enabled = keyProjectionInput?.checked === true;
+  projectionHeightRow.input.disabled = !enabled;
 }
 
 function displayRestReminder(preferences: RestReminderPreferences): void {
@@ -218,6 +227,7 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
   }
   savedRestReminder = preferences.restReminder ?? defaultRestReminder;
   displayRestReminder(savedRestReminder);
+  updateProjectionHeightEnabled();
 }
 
 function showError(message: string, error?: unknown): void {
@@ -454,6 +464,7 @@ form.addEventListener('change', (event) => {
   }
   const change = preferenceFor(event.target);
   if (!change) return;
+  if (change.kind === 'keyProjection') updateProjectionHeightEnabled();
   saving = saving.then(async () => {
     const ok = await savePreference(change);
     if (ok && change.kind === 'updateMode' && change.value === 'auto') {
