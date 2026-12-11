@@ -1026,6 +1026,8 @@ async function startBearScene(
   function mouseGazeOffset(now: number): { x: number; y: number } | undefined {
     if (gazePriority !== 'mouse') return undefined;
     if (now - lastMouseInputAt > mouseGazeHoldMs) return undefined;
+    // 动作播放期间视线由动作帧主导，不再跟随系统光标。
+    if (isActionPoseActive()) return undefined;
     const head = headHitArea?.transform;
     if (!head) return undefined;
     // 光标归一化坐标 → 场景坐标（0–1 可越出窗口），再换到头部局部坐标。
@@ -1336,6 +1338,20 @@ async function startBearScene(
     return gazePriority === 'mouse' && now - lastMouseInputAt <= mouseGazeHoldMs;
   }
 
+  // 是否处于动作 / 手势姿态：视线与朝向交给动作帧，不再跟随系统光标。
+  // 光标轮询本身不受影响（仍按鼠标输入保持窗口运行），只关闭「看向鼠标」。
+  function isActionPoseActive(): boolean {
+    return activeIdle !== null
+      || idleExit !== null
+      || dragStartedAt !== null
+      || characterSwitch !== null
+      || entranceStartedAt !== null
+      || cheekPinch.amount > 0
+      || headRubGesture !== null
+      || cheekPinchGesture !== null
+      || headRub.amount > 0.02;
+  }
+
   // 鼠标优先且仍处于鼠标输入保持窗口内时轮询光标；其余时间停掉轮询以省资源。
   function refreshCursorPoll(): void {
     const shouldPoll = isMouseGazeActive(performance.now()) && !isHidden() && !!tauri;
@@ -1425,18 +1441,21 @@ async function startBearScene(
 
   function updateScene(seconds: number, immediate = false): boolean {
     const { devicesFacePet, keyboardLayout } = workstation;
-    const mouseActive = mouseIdleTimer !== undefined || hasHeldMouseButton();
+    // 动作播放期间双爪回待机：不搭在键鼠上，避免抠鼻 / 吹口哨等动作里手还抓着鼠标。
+    // 只锁 activeIdle：动作退场（idleExit）期间放开，让打字能立即得到手部反馈。
+    const pawsBusy = activeIdle !== null;
+    const mouseActive = !pawsBusy && (mouseIdleTimer !== undefined || hasHeldMouseButton());
     workstation.mouseButtons.left = mouseButtons.left.progress;
     workstation.mouseButtons.right = mouseButtons.right.progress;
     workstation.mouseButtons.middle = mouseButtons.middle.progress;
-    const leftKeyMotion = keyForMousePaw(mouseActive);
+    const leftKeyMotion = pawsBusy ? null : keyForMousePaw(mouseActive);
     let leftTarget = keyTarget(leftKeyMotion, devicesFacePet, keyboardLayout);
     let rightTarget: KeyMotion | null = null;
     let activeKey: KeyPlacement | undefined;
     depths.clear();
     for (const [key, motion] of motions) {
       // 顺序按最近一次按下更新。每只爪优先照顾自己这侧最后按的键。
-      if (keyHand(key, devicesFacePet, motion.expandedMousePaw) === 'right') rightTarget = motion;
+      if (!pawsBusy && keyHand(key, devicesFacePet, motion.expandedMousePaw) === 'right') rightTarget = motion;
       if (motion.holds > 0 || motion.completingTap) activeKey = key;
       const depth = pressDepthAt(motion.progress);
       if (depth > 0) depths.set(key, depth);
@@ -1469,7 +1488,7 @@ async function startBearScene(
     const leftMoving = updateHand(left, leftTarget, seconds);
     const rightMoving = updateHand(right, keyTarget(rightTarget, devicesFacePet, keyboardLayout), seconds);
     let typingGoal = 0;
-    if (!mouseActive && !headRubGesture && !cheekPinchGesture) {
+    if (!pawsBusy && !mouseActive && !headRubGesture && !cheekPinchGesture) {
       const now = performance.now();
       const leftMain = leftKeyMotion ? isMainTypingKey(leftKeyMotion.key) : leftMainUntil > now;
       const rightMain = rightTarget ? isMainTypingKey(rightTarget.key) : rightMainUntil > now;
@@ -1989,6 +2008,10 @@ async function startBearScene(
     characterTaps = 0;
     window.clearTimeout(holdTimer);
     const motion = { pointerId, start, offset: { x: 0, y: 0 } };
+    // 捏脸 / 摸头开始时把爪子从鼠标上拿开，回到待机姿势，避免手还搭在鼠标上。
+    resetPointer();
+    resetMouseButtons();
+    clearMouseClickEffects(80);
     if (gesture === 'cheek') {
       cheekPinchGesture = motion;
       cheekPinch.returning = false;
@@ -1998,7 +2021,6 @@ async function startBearScene(
       headRubGesture = motion;
       status.textContent = `正在揉${character}的头`;
     }
-    resetPointer();
     canvas.classList.remove('head-rub-hover');
     canvas.classList.add('head-rubbing');
     scheduleMotion();
