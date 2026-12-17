@@ -2530,9 +2530,15 @@ async function startBearScene(
       });
     }
     void petWindow.listen<PetAction>('pet-input', ({ payload }) => {
-      if (payload.kind === 'reset') nativeMouse = false;
+      if (payload.kind === 'reset') {
+        nativeMouse = false;
+        if (!inputEnabled || exitStartedAt !== null || pendingExit) return;
+        if (isHidden() || isInteractionBlocked()) clearInput(true, true);
+        else resetInput(true, true);
+        return;
+      }
       if (!inputEnabled || isHidden() || exitStartedAt !== null || pendingExit) return;
-      if (payload.kind !== 'reset') recordActivity();
+      recordActivity();
       if (isInteractionBlocked()) return;
       if (payload.kind === 'mouse') {
         nativeMouse = true;
@@ -2540,8 +2546,6 @@ async function startBearScene(
       } else if (payload.kind === 'mouseButton') {
         nativeMouse = true;
         setMouseButton(payload.button, payload.down);
-      } else if (payload.kind === 'reset') {
-        resetInput(true, true);
       } else if (payload.kind === 'key' || payload.kind === 'backgroundKey') {
         const source = `background:${payload.code}`;
         if (!payload.down) {

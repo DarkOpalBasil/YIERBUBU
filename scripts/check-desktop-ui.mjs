@@ -333,13 +333,38 @@ function installPetMock(pack) {
       emit('pet-input', { kind: 'backgroundKey', code: 'KeyA', down: false });
       tick(500);
 
+      // Simulate Win+L lock screen where key-up is lost and backend emits reset.
+      emit('pet-input', { kind: 'backgroundKey', code: 'MetaLeft', down: true });
+      emit('pet-input', { kind: 'backgroundKey', code: 'KeyL', down: true });
+      tick(120);
+      check(document.querySelector('#press-status').textContent.includes('按下'), 'Expected held key status before reset');
+      emit('pet-input', { kind: 'reset' });
+      tick(16);
+      check(document.querySelector('#press-status').textContent === '', 'Reset did not clear stuck lock-screen keys');
       await switchTo('bubu');
       tick(300);
       check(label().includes('摘下耳机'), 'Switch skipped take-off');
       await switchTo('yier');
       tick(9000);
       wearing('一二');
+
+      // Hold MetaLeft across a character-switch headphone take-off (which blocks input
+      // without clearing held keys) and send reset mid-transition.
+      emit('pet-input', { kind: 'backgroundKey', code: 'MetaLeft', down: true });
+      tick(32);
       await switchTo('bubu');
+      tick(300);
+      check(label().includes('摘下耳机'), 'Switch skipped take-off');
+      emit('pet-input', { kind: 'reset' });
+      // Once take-off completes and handoff starts, input is unblocked before put-on runs.
+      tick(1400);
+      check(!document.querySelector('#press-status').textContent.includes('按下'), 'Unexpected press status before re-press');
+      emit('pet-input', { kind: 'backgroundKey', code: 'MetaLeft', down: true });
+      check(
+        document.querySelector('#press-status').textContent.includes('按下'),
+        'Reset during headphone transition did not clear held key',
+      );
+      emit('pet-input', { kind: 'backgroundKey', code: 'MetaLeft', down: false });
       tick(9000);
       wearing('布布');
 
