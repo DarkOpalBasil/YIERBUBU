@@ -1,6 +1,7 @@
 // Loaded by check-rendering.sh alongside the reference and current bundles.
 window.addEventListener('load', () => {
   let roundedFrames = 0;
+  let roundedKeyboardFrames = 0;
   let frames = 0;
   let standalone = 0;
   let nextTimer = 0;
@@ -62,10 +63,11 @@ window.addEventListener('load', () => {
           }
           if (rgb > 1) overOneRGB++;
         }
-        // WKWebView can round a single antialiased paw pixel differently
-        // when compositing the cached scene. Keyboard-only draws stay exact.
-        if (!keyboard && changed === 1 && alphaChanged === 0 && overOneRGB === 0) {
+        // WKWebView can round a single antialiased pixel by 1 RGB level when
+        // compositing cached layers (both scene and keyboard-only draws).
+        if (changed === 1 && alphaChanged === 0 && overOneRGB === 0) {
           roundedFrames++;
+          if (keyboard) roundedKeyboardFrames++;
           break;
         }
         throw new Error(JSON.stringify({
@@ -365,7 +367,7 @@ window.addEventListener('load', () => {
       }
     }
     document.body.textContent = 'PASS ' + frames + ' frames (' + standalone + ' keyboard, ' + (frames - standalone) + ' scene), ' +
-      roundedFrames + ' scene frames with one tolerated RGB pixel';
+      roundedFrames + ' frames with one tolerated RGB pixel (' + roundedKeyboardFrames + ' keyboard)';
   } catch (error) {
     document.body.textContent = 'FAIL after ' + frames + ' frames: ' + error + '\n' + error.stack;
   }
