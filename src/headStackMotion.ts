@@ -9,6 +9,7 @@ const stackClips = {
 export const headStackDurationMs = 4_400;
 const jumpDurationMs = 540;
 export const headphoneFlightMs = 300;
+export const earPodsFallMs = 460;
 const returnJumpMs = 530;
 const releaseStartMs = 440;
 const releaseDurationMs = 185;
@@ -18,6 +19,11 @@ export function stackStartMs(host: Character): number {
   return headStackDurationMs - clip.count * clip.frameMs * clip.loops;
 }
 
+// 第 0 帧同伴刚到头顶，两只爪子在第 1 帧第一次落到耳朵上。
+export function earPodsContactMs(host: Character): number {
+  return stackStartMs(host) + stackClips[host].frameMs;
+}
+
 // 起跳和退场都有连续绘制，利用这两段时间让爱心进出，保持主动作的原帧时长。
 const heartEaseMs = 160;
 
@@ -25,6 +31,7 @@ export interface HeadStackPose {
   hearts: { frame: number; amount: number };
   frame: number | null;
   swatMs: number; // 相对爪尖碰到耳罩的时间，负值表示还未碰到。
+  impactMs: number; // 相对首次落掌的时间，与后续循环的帧号无关。
   grip: number;
   peek: number;
   blink: number;
@@ -49,6 +56,7 @@ export function headStackPoseAt(host: Character, elapsed: number): HeadStackPose
   return {
     frame,
     swatMs: t - takeoff + headphoneFlightMs,
+    impactMs: t - earPodsContactMs(host),
     hearts: { frame: frame ?? 0, amount: clamp(1 + (t - start) / heartEaseMs) },
     grip: smoothStep(t / 190) * (1 - smoothStep((jump - 0.01) / 0.18)),
     peek: smoothStep((t - 115) / 350),
@@ -71,6 +79,7 @@ export function headStackExitPoseAt(from: HeadStackPose, elapsed: number): HeadS
     frame: null,
     // 提前切换角色时，未碰到就收手，已飞出的耳机保持原方向。
     swatMs: from.swatMs < 0 ? from.swatMs - elapsed : from.swatMs + elapsed,
+    impactMs: from.impactMs < 0 ? from.impactMs - elapsed : from.impactMs + elapsed,
     // 中途打断时也从正在显示的心形、大小和角度收起。
     hearts: { frame: from.hearts.frame, amount: from.hearts.amount * (1 - clamp(elapsed / heartEaseMs)) },
     jump,

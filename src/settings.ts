@@ -1,6 +1,7 @@
 import './settings.css';
 import {
   BUILTIN_AIRPODS_MAX_ID,
+  EARPODS_MODEL_ID,
   accessoryStorageKey,
   builtinAccessoriesFor,
   type SavedAccessoryState,
@@ -272,7 +273,9 @@ function renderAppearanceAccessories(): void {
         sub.append(modelRow);
       }
 
-      if (variants.length > 0) {
+      const fixedWhite = activeSelection.packId === BUILTIN_PACK_ID
+        && acc.id === BUILTIN_AIRPODS_MAX_ID && resolvedModel === EARPODS_MODEL_ID;
+      if (variants.length > 0 && !fixedWhite) {
         const variantRow = document.createElement('label');
         variantRow.className = 'switch-row';
         variantRow.append(document.createTextNode('颜色'));

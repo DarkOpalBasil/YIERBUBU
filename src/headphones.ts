@@ -1,7 +1,8 @@
-import { resolveAirPodsMaxColor, type AirPodsMaxColor } from './accessories';
+import type { AirPodsMaxColor } from './accessories';
 import { drawAirPodsMaxCups, drawAirPodsMaxHeadband } from './airpodsMax';
+import { drawEarPodsInMotion, earPodsArmWidth, earPodsPose } from './earPods';
 import {
-  bearToScene, bubuHead, bubuHeadStrokeClip, collar, colors, drawSceneChair, drawWorkstation,
+  bearToScene, bubuHead, bubuHeadStrokeClip, collar, colors, drawBubuEar, drawSceneChair, drawWorkstation,
   ink, outlineWidth, sideHead, smile, type Character, type HeadHitArea, type Workstation,
 } from './bearScene';
 import { clamp, clipAboveKeyboard, easeInOutCubic, mix, oval, smoothStep } from './drawUtils';
@@ -160,28 +161,24 @@ function buildUnifiedTorsoSilhouette(l: CylinderPaw, r: CylinderPaw, headDy: num
   return p;
 }
 
-function drawBubuEar(ctx: CanvasRenderingContext2D, x: number, tilt: number, y: number): void {
-  ctx.fillStyle = ink;
-  oval(ctx, x, y, 16, 16.5, tilt);
-  ctx.fillStyle = colors.布布.fur;
-  oval(ctx, x, y, 13, 13.5, tilt);
-  ctx.fillStyle = ink;
-  oval(ctx, x, y + 1, 9.5, 10, tilt);
+function transformMax(ctx: CanvasRenderingContext2D, dy: number, rotation: number, scale: number): void {
+  ctx.translate(119, 100 + dy);
+  ctx.rotate(rotation);
+  ctx.scale(scale, scale);
+  ctx.translate(-119, -100);
 }
 
 // 戴上（reverse=false, progress 0→1）与摘下（reverse=true, progress 1→0）专用帧渲染。
-export function drawHeadphoneTransitionFrame(
+export function drawAirPodsMaxTransitionFrame(
   ctx: CanvasRenderingContext2D,
   workstation: Workstation,
   character: Character,
   progressRaw: number,
   reverse: boolean,
-  color?: AirPodsMaxColor | null,
+  hpColor: AirPodsMaxColor,
 ): HeadHitArea {
   const p = clamp(progressRaw, 0, 1);
   const isBubu = character === '布布';
-  const hpColor = resolveAirPodsMaxColor(character, color);
-  const paths = isBubu ? bubuHead : sideHead;
   const fur = colors[character].fur;
 
   const headDip = Math.sin(clamp((p - 0.10) / 0.76) * Math.PI) * 4.5;
@@ -240,11 +237,63 @@ export function drawHeadphoneTransitionFrame(
     .rotate((headRot * 180) / Math.PI)
     .translate(-120, -145);
 
+  const area = drawTransitionBear(ctx, workstation, character, headTransform, lookDownY,
+    leftPaw && rightPaw && armLift >= pawTorsoSwitchLift ? { leftPaw, rightPaw, headDy } : undefined,
+    showHp && !inFront ? { hpDy, hpRot, hpScale, hpColor, spread } : undefined);
+
+  // 5) 从桌下拿出 / 放回桌下阶段：由小变大在键盘后沿上方升起
+  if (showHp && inFront) {
+    ctx.save();
+    clipAboveKeyboard(ctx, -0.8);
+    ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
+    transformMax(ctx, headDy + hpDy, hpRot, hpScale);
+    drawAirPodsMaxHeadband(ctx, hpColor, spread, 0);
+    drawAirPodsMaxCups(ctx, hpColor, spread, false, 0);
+    ctx.restore();
+  }
+
+  // 6) 圆柱形胖熊双臂：外侧与圆爪连续描边，内侧手臂线严格裁切在下颌线上方
+  if (leftPaw && rightPaw) {
+    ctx.save();
+    clipAboveKeyboard(ctx, -0.8);
+    ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
+    ctx.fillStyle = fur;
+    ctx.fill(leftPaw.fillPath);
+    ctx.fill(rightPaw.fillPath);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = outlineWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke(leftPaw.outerAndCapStroke);
+    ctx.stroke(rightPaw.outerAndCapStroke);
+
+    ctx.save();
+    const jawClip = new Path2D();
+    jawClip.addPath(isBubu ? bubuAboveJawClip : yierAboveJawClip, headTransform);
+    ctx.clip(jawClip);
+    ctx.stroke(leftPaw.innerStroke);
+    ctx.stroke(rightPaw.innerStroke);
+    ctx.restore();
+    ctx.restore();
+  }
+
+  return area;
+}
+
+// 共用原角色的五官、耳廓、坐姿与命中矩阵，只有 Max 需要前后两层的头梁与耳罩。
+function drawTransitionBear(
+  ctx: CanvasRenderingContext2D, workstation: Workstation, character: Character,
+  headTransform: DOMMatrix, lookDownY: number,
+  chest?: { leftPaw: CylinderPaw; rightPaw: CylinderPaw; headDy: number },
+  max?: { hpDy: number; hpRot: number; hpScale: number; hpColor: AirPodsMaxColor; spread: number },
+): HeadHitArea {
+  const isBubu = character === '布布';
+  const paths = isBubu ? bubuHead : sideHead;
+  const fur = colors[character].fur;
   // 1) 转椅
   drawSceneChair(ctx, character);
 
   // 2) 躯干底层（低抬臂时用原版静息躯干托底，高抬臂无缝切换到一体化胸芯）
-  const useUnifiedChest = !!(leftPaw && rightPaw && armLift >= pawTorsoSwitchLift);
   const bodyPaths: Path2D[] = [];
   ctx.save();
   clipAboveKeyboard(ctx, 20);
@@ -255,10 +304,11 @@ export function drawHeadphoneTransitionFrame(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  if (useUnifiedChest) {
-    const chestCore = buildChestCorePath(leftPaw!, rightPaw!, headDy);
+  if (chest) {
+    const { leftPaw, rightPaw, headDy } = chest;
+    const chestCore = buildChestCorePath(leftPaw, rightPaw, headDy);
     ctx.fill(chestCore);
-    bodyPaths.push(chestCore, leftPaw!.fillPath, rightPaw!.fillPath);
+    bodyPaths.push(chestCore, leftPaw.fillPath, rightPaw.fillPath);
   } else {
     ctx.fill(restingTorsoFill);
     ctx.stroke(restingTorsoEdge);
@@ -269,7 +319,7 @@ export function drawHeadphoneTransitionFrame(
 
   if (!isBubu) {
     ctx.save();
-    ctx.clip(useUnifiedChest ? buildUnifiedTorsoSilhouette(leftPaw!, rightPaw!, headDy) : restingTorsoFill);
+    ctx.clip(chest ? buildUnifiedTorsoSilhouette(chest.leftPaw, chest.rightPaw, chest.headDy) : restingTorsoFill);
     ctx.fillStyle = ink;
     ctx.fill(collar);
     ctx.restore();
@@ -290,12 +340,10 @@ export function drawHeadphoneTransitionFrame(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  if (showHp && !inFront) {
+  if (max) {
+    const { hpDy, hpRot, hpScale, hpColor, spread } = max;
     ctx.save();
-    ctx.translate(119, 100 + hpDy);
-    ctx.rotate(hpRot);
-    ctx.scale(hpScale, hpScale);
-    ctx.translate(-119, -100);
+    transformMax(ctx, hpDy, hpRot, hpScale);
     drawAirPodsMaxHeadband(ctx, hpColor, spread, 0);
     ctx.restore();
   }
@@ -346,55 +394,73 @@ export function drawHeadphoneTransitionFrame(
   ctx.strokeStyle = ink;
   ctx.stroke(smile);
 
-  if (showHp && !inFront) {
+  if (max) {
+    const { hpDy, hpRot, hpScale, hpColor, spread } = max;
     ctx.save();
-    ctx.translate(119, 100 + hpDy);
-    ctx.rotate(hpRot);
-    ctx.scale(hpScale, hpScale);
-    ctx.translate(-119, -100);
+    transformMax(ctx, hpDy, hpRot, hpScale);
     drawAirPodsMaxCups(ctx, hpColor, spread, true, 0);
     ctx.restore();
   }
   ctx.restore();
-
-  // 5) 从桌下拿出 / 放回桌下阶段：由小变大在键盘后沿上方升起
-  if (showHp && inFront) {
-    ctx.save();
-    clipAboveKeyboard(ctx, -0.8);
-    ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
-    ctx.translate(119, headDy + 100 + hpDy);
-    ctx.rotate(hpRot);
-    ctx.scale(hpScale, hpScale);
-    ctx.translate(-119, -100);
-    drawAirPodsMaxHeadband(ctx, hpColor, spread, 0);
-    drawAirPodsMaxCups(ctx, hpColor, spread, false, 0);
-    ctx.restore();
-  }
-
-  // 6) 圆柱形胖熊双臂：外侧与圆爪连续描边，内侧手臂线严格裁切在下颌线上方
-  if (leftPaw && rightPaw) {
-    ctx.save();
-    clipAboveKeyboard(ctx, -0.8);
-    ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
-    ctx.fillStyle = fur;
-    ctx.fill(leftPaw.fillPath);
-    ctx.fill(rightPaw.fillPath);
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = outlineWidth;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.stroke(leftPaw.outerAndCapStroke);
-    ctx.stroke(rightPaw.outerAndCapStroke);
-
-    ctx.save();
-    const jawClip = new Path2D();
-    jawClip.addPath(isBubu ? bubuAboveJawClip : yierAboveJawClip, headTransform);
-    ctx.clip(jawClip);
-    ctx.stroke(leftPaw.innerStroke);
-    ctx.stroke(rightPaw.innerStroke);
-    ctx.restore();
-    ctx.restore();
-  }
-
   return { path: paths.outline, transform: headCanvasTransform };
+}
+
+// 在同一条中心线上描两次等宽圆头线，手掌与臂根同宽，抬高手时整臂略微外弯。
+function drawEarPodsArm(
+  ctx: CanvasRenderingContext2D, hand: { x: number; y: number }, left: boolean,
+  fur: string, jaw: Path2D,
+) {
+  if (hand.y > 188) return;
+  const x = left ? 77 : 160;
+  const y = 174 + 24 * smoothStep((hand.y - 139) / 41);
+  const lift = clamp((160 - hand.y) / 97);
+  const bow = (left ? -1 : 1) * (1.5 + 7.4 * lift);
+  const midX = (x + hand.x) / 2 + 2 * bow;
+  const axis = new Path2D();
+  axis.moveTo(x + 0.21 * (x - midX), 210);
+  axis.lineTo(x, y);
+  axis.quadraticCurveTo(midX, (y + hand.y) / 2, hand.x, hand.y);
+  ctx.save();
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = earPodsArmWidth + outlineWidth;
+  ctx.stroke(axis);
+  ctx.strokeStyle = fur;
+  ctx.lineWidth = earPodsArmWidth - outlineWidth;
+  ctx.stroke(axis);
+  // 下巴以下只覆盖靠身体一侧的描边，保持臂根和躯干相连。
+  if (lift > 0.04) {
+    const below = new Path2D();
+    below.rect(0, 0, 240, 220);
+    below.addPath(jaw);
+    ctx.clip(below, 'evenodd');
+    ctx.beginPath();
+    ctx.rect(left ? x - 5 : x - 26, 125, 31, 68);
+    ctx.clip();
+    ctx.globalAlpha *= smoothStep((lift - 0.04) / 0.21);
+    ctx.lineWidth = earPodsArmWidth + outlineWidth + 1;
+    ctx.stroke(axis);
+  }
+  ctx.restore();
+}
+
+export function drawEarPodsTransitionFrame(
+  ctx: CanvasRenderingContext2D, workstation: Workstation, character: Character, progress: number,
+): HeadHitArea {
+  const pose = earPodsPose(progress);
+  const head = new DOMMatrix().translate(120, 145 + pose.drop)
+    .rotate(pose.angle * 180 / Math.PI).translate(-120, -145);
+  const area = drawTransitionBear(ctx, workstation, character, head, pose.gaze);
+  const isBubu = character === '布布';
+  ctx.save();
+  clipAboveKeyboard(ctx, -0.8);
+  ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const hands = drawEarPodsInMotion(ctx, pose, head, isBubu);
+  const jaw = new Path2D();
+  jaw.addPath(isBubu ? bubuAboveJawClip : yierAboveJawClip, head);
+  drawEarPodsArm(ctx, hands.left, true, colors[character].fur, jaw);
+  drawEarPodsArm(ctx, hands.right, false, colors[character].fur, jaw);
+  ctx.restore();
+  return area;
 }

@@ -240,6 +240,36 @@ function installPetMock(pack) {
       await settle();
       const label = () => canvas.getAttribute('aria-label');
       const wearing = member => check(label() === member + '戴着耳机坐在键盘和鼠标前', 'Expected headphones, got ' + label());
+      const checkPhoneIdle = (member, headphoneStroke) => {
+        emit('pet-input', { kind: 'activity' });
+        tick(119999);
+        wearing(member);
+        const stroke = ctx.stroke;
+        const wornFrames = new Set();
+        ctx.stroke = function (...args) {
+          if (this.strokeStyle === headphoneStroke) wornFrames.add(frames);
+          return stroke.apply(this, args);
+        };
+        const first = frames;
+        tick(1);
+        check(label().includes('玩手机'), 'Phone idle waited for take-off, got ' + label());
+        tick(5000);
+        check(label().includes('玩手机'), 'Phone idle stopped early');
+        emit('pet-input', { kind: 'activity' });
+        tick(700);
+        ctx.stroke = stroke;
+        check(frames > first && wornFrames.size === frames - first, 'Headphones disappeared during phone idle or exit');
+        wearing(member);
+      };
+      // Phone and fishing alternate. Interrupt fishing while taking off the headphones.
+      const interruptFishing = member => {
+        emit('pet-input', { kind: 'activity' });
+        tick(120000);
+        check(label().includes('摘下耳机'), 'Fishing should still require take-off');
+        emit('pet-input', { kind: 'activity' });
+        tick(1000);
+        wearing(member);
+      };
       // A compatible action can start while putting on headphones. Its timer must survive.
       tick(3100);
       check(label().includes('戴上耳机'), 'Startup did not begin putting on headphones');
@@ -248,6 +278,73 @@ function installPetMock(pack) {
       check(label().includes('喝热茶'), 'Compatible action did not start');
       tick(6000);
       wearing('一二');
+
+      // Change models while wearing. Only the wired pair should draw white cord cores.
+      const originalStroke = ctx.stroke;
+      let cables = 0;
+      let cableScale = 0;
+      let cablePath;
+      const buds = [];
+      ctx.stroke = function (...args) {
+        if (this.strokeStyle === '#a3aaba') {
+          check(this.lineWidth === 1.625, 'EarPods cable outline is not half width');
+          const { a, b } = this.getTransform();
+          cableScale = Math.hypot(a, b);
+          cablePath = args[0];
+        } else if (cablePath && args[0] === cablePath) {
+          check(this.strokeStyle === '#ffffff' && this.lineWidth === 1, 'EarPods cable core is not half width');
+          cablePath = undefined;
+          cables++;
+        }
+        if (this.strokeStyle === '#a0a6b3' && Math.abs(this.lineWidth - 1.05) < 0.001) {
+          const { a, b, e, f } = this.getTransform();
+          check(Math.abs(Math.hypot(a, b) / cableScale - 0.5) < 0.001, 'EarPods shell is not half size');
+          buds.push([e / canvas.width, f / canvas.height]);
+        }
+        return originalStroke.apply(this, args);
+      };
+      emit('pet-preferences', { ...prefs, accessories: {
+        'builtin:airpodsMax': { enabled: true, model: 'earPods', variant: 'purple' },
+      } });
+      tick(2000);
+      check(label().includes('戴上耳机'), 'EarPods did not replace Max');
+      emit('pet-visible', false);
+      emit('pet-visible', true);
+      wearing('一二');
+      check(cables > 0, 'No EarPods wires rendered');
+      emit('pet-interact', 'headStack');
+      check(label().includes('叠叠乐'), 'EarPods delayed the jump for a separate take-off');
+      tick(1500);
+      buds.length = 0;
+      tick(80);
+      check(buds.length >= 2 && buds.at(-1)[1] < 0.6, 'EarPods missing before first paw contact');
+      const [left, right] = buds.slice(-2);
+      buds.length = 0;
+      tick(300);
+      check(buds.length >= 20, 'EarPods fall skipped intermediate frames');
+      check(buds.at(-2)[0] < left[0] - 0.05 && buds.at(-1)[0] > right[0] + 0.05
+        && buds.at(-2)[1] > left[1] + 0.12 && buds.at(-1)[1] > right[1] + 0.12,
+        'EarPods did not separate and fall on the first landing');
+      tick(300);
+      cables = 0;
+      tick(3000);
+      check(!cables, 'EarPods reappeared during later bounces or the return jump');
+      tick(4000);
+      wearing('一二');
+      check(cables > 0, 'EarPods were not put back on after head stack');
+      checkPhoneIdle('一二', '#a3aaba');
+      interruptFishing('一二');
+      tick(121000);
+      check(label().includes('玩手机'), 'Expected phone idle before changing models');
+      emit('pet-preferences', prefs);
+      tick(3800);
+      check(label().includes('戴上耳机'), 'Max did not replace EarPods');
+      cables = 0;
+      tick(2000);
+      wearing('一二');
+      check(!cables, 'EarPods wires remained on Max');
+      ctx.stroke = originalStroke;
+      emit('pet-input', { kind: 'activity' });
 
       // Track the silver band in canvas coordinates, including its motion after contact.
       const stroke = ctx.stroke;
@@ -363,12 +460,8 @@ function installPetMock(pack) {
       tick(2200);
       wearing('布布');
 
-      emit('pet-input', { kind: 'activity' });
-      tick(125000);
-      check(label().includes('玩手机'), 'Long idle did not start, got ' + label());
-      emit('pet-input', { kind: 'activity' });
-      tick(4000);
-      wearing('布布');
+      interruptFishing('布布');
+      checkPhoneIdle('布布', '#2c2f37');
 
       // After cooldown, a roll at the 50% threshold must skip the entire idle period.
       tick(55000);
@@ -887,6 +980,22 @@ async function runTests(port, baseUrl) {
       interactRes.emptyVisible && interactRes.emptyWhiteSpace !== 'nowrap' && !interactRes.emptyClipped && !interactRes.importClipped,
       `Empty-state hint or import button clipped: ${JSON.stringify(interactRes)}`,
     );
+    const headphones = await evalJson(`
+      const control = type => document.querySelector('[data-accessory-' + type + '="airpodsMax"]');
+      const choose = (type, value) => {
+        const select = control(type);
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      control('toggle').click();
+      const initial = control('model').value;
+      choose('variant', 'purple');
+      choose('model', 'earPods');
+      const whiteOnly = control('model').value === 'earPods' && !control('variant');
+      choose('model', 'airpodsMax');
+      return [initial, whiteOnly, control('variant').value, control('variant').options.length];
+    `);
+    assert(headphones.join() === 'airpodsMax,true,purple,6', 'Built-in model/variant mismatch: ' + headphones);
     results.push('desktop-settings-pack-ui');
   });
 

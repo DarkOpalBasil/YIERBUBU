@@ -1,4 +1,5 @@
-import { resolveAirPodsMaxColor, type AirPodsMaxColor } from './accessories';
+import { EARPODS_MODEL_ID, type WornHeadphones } from './accessories';
+import { drawWornEarPods } from './earPods';
 import { drawAirPodsMaxCups, drawAirPodsMaxHeadband } from './airpodsMax';
 import {
   bearToScene, colors, drawBearScene, drawSceneChair, drawWorkstation,
@@ -568,8 +569,7 @@ export function drawCheekPinchFrame(
   workstation: Workstation,
   character: Character,
   pinch: CheekPinchMotion,
-  wearingHeadphones = false,
-  headphoneColor?: AirPodsMaxColor | null,
+  headphones: WornHeadphones = null,
 ): HeadHitArea {
   const { x, y, amount, returning } = pinch;
   const hitArea: HeadHitArea = {
@@ -581,7 +581,7 @@ export function drawCheekPinchFrame(
   if (amount <= 0.001) {
     return drawBearScene(
       ctx, null, null, workstation, character, 'left', zeroRub, null,
-      undefined, 1, null, false, undefined, undefined, false, wearingHeadphones, headphoneColor,
+      undefined, 1, null, false, undefined, undefined, false, headphones,
     );
   }
 
@@ -710,7 +710,7 @@ export function drawCheekPinchFrame(
     ctx.restore();
   };
 
-  const resolvedHpColor = wearingHeadphones ? resolveAirPodsMaxColor(character, headphoneColor) : null;
+  const resolvedHpColor = headphones === EARPODS_MODEL_ID ? null : headphones;
   if (resolvedHpColor) drawPinchHp(() => drawAirPodsMaxHeadband(ctx, resolvedHpColor));
   if (isBubu) {
     drawBubuLeftEar(ctx, leftEarPt.x, leftEarPt.y, leftEarTilt, leftEarScale);
@@ -818,6 +818,13 @@ export function drawCheekPinchFrame(
   drawPinchMouth(ctx, character, warp, easeAmount, headRot, mouthPos);
 
   if (resolvedHpColor) drawPinchHp(() => drawAirPodsMaxCups(ctx, resolvedHpColor));
+  if (headphones === EARPODS_MODEL_ID) {
+    ctx.restore();
+    drawWornEarPods(ctx, bodyMatrix, headLocalMatrix, { leftEar: leftEarPt, rightEar: rightEarPt }, 0, lEyeWorld.x);
+    ctx.save();
+    const matrix = bodyMatrix.multiply(headLocalMatrix);
+    ctx.transform(matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f);
+  }
   drawPinchingPaw(ctx, character, head.tip, p, warp, returning);
   ctx.restore();
 

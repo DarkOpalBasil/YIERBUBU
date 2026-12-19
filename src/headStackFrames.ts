@@ -1,5 +1,6 @@
 import { colors, ink, outlineWidth, type Character } from './bearScene';
 import { clamp, oval, smoothStep } from './drawUtils';
+import { drawStackEarPods } from './earPods';
 import type { HeadStackPose } from './headStackMotion';
 
 type Ctx = CanvasRenderingContext2D;
@@ -215,7 +216,7 @@ function drawTop(ctx: Ctx, guest: Character, i: number, frame: number): void {
 }
 
 // 主动作和入退场的爱心共用参考坐标，进出时由场景单独绘制角色。
-export function drawStackPose(ctx: Ctx, host: Character, { frame, hearts }: HeadStackPose): void {
+export function drawStackPose(ctx: Ctx, host: Character, { frame, hearts, impactMs }: HeadStackPose, wired = false): void {
   if (frame === null && !hearts.amount) return;
   ctx.save();
   ctx.translate(37, 0);
@@ -228,7 +229,10 @@ export function drawStackPose(ctx: Ctx, host: Character, { frame, hearts }: Head
     ctx.lineJoin = 'round';
     ctx.strokeStyle = ink;
     drawHost(ctx, host, i, frame);
+    // 落掌后耳塞从爪子下滑出。准备姿势的耳廓画在上层，耳塞需贴在耳廓正面。
+    if (wired && impactMs >= 0) drawStackEarPods(ctx, impactMs);
     drawTop(ctx, host === '一二' ? '布布' : '一二', i, frame);
+    if (wired && impactMs < 0) drawStackEarPods(ctx, impactMs);
   }
   drawStackHearts(ctx, hearts);
   ctx.restore();

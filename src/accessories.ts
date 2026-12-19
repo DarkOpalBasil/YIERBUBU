@@ -1,6 +1,9 @@
 import type { AccessorySummary, AccessoryVariantSummary, LegacyCharacterName } from './characters/types';
 
 export const BUILTIN_AIRPODS_MAX_ID = 'airpodsMax';
+export const EARPODS_MODEL_ID = 'earPods';
+export type HeadphoneModel = typeof BUILTIN_AIRPODS_MAX_ID | typeof EARPODS_MODEL_ID;
+export type WornHeadphones = AirPodsMaxColor | typeof EARPODS_MODEL_ID | null;
 
 export type AirPodsMaxColor =
   | 'silver'
@@ -43,8 +46,10 @@ export function resolveAirPodsMaxColor(
   return isAirPodsMaxColor(configuredColor) ? configuredColor : defaultAirPodsMaxColorFor(character);
 }
 
-export const AIRPODS_MAX_MODELS = Object.freeze([
+// 沿用原有配饰存储键。variant 始终保存 Max 的配色，白色 EarPods 不读写它。
+const HEADPHONE_MODELS = Object.freeze([
   Object.freeze({ id: BUILTIN_AIRPODS_MAX_ID, label: 'AirPods Max' }),
+  Object.freeze({ id: EARPODS_MODEL_ID, label: 'EarPods' }),
 ]);
 
 export function builtinAccessoriesFor(character: LegacyCharacterName): readonly AccessorySummary[] {
@@ -53,7 +58,7 @@ export function builtinAccessoriesFor(character: LegacyCharacterName): readonly 
       id: BUILTIN_AIRPODS_MAX_ID,
       label: '佩戴耳机',
       defaultModel: BUILTIN_AIRPODS_MAX_ID,
-      models: AIRPODS_MAX_MODELS,
+      models: HEADPHONE_MODELS,
       defaultVariant: defaultAirPodsMaxColorFor(character),
       variants: AIRPODS_MAX_COLORS,
     }),
@@ -64,6 +69,19 @@ export interface SavedAccessoryState {
   readonly enabled: boolean;
   readonly model?: string | null;
   readonly variant?: string | null;
+}
+
+// 新旧配置共用入口，旧版只有 headphones 开关，未知型号也回退到 Max。
+export function headphonePreference(
+  accessories: Readonly<Record<string, SavedAccessoryState>> = {}, legacyEnabled = false,
+) {
+  const saved = accessories[accessoryStorageKey('builtin', '', BUILTIN_AIRPODS_MAX_ID)];
+  const model: HeadphoneModel = saved?.model === EARPODS_MODEL_ID ? EARPODS_MODEL_ID : BUILTIN_AIRPODS_MAX_ID;
+  return {
+    enabled: saved?.enabled ?? legacyEnabled,
+    model,
+    color: isAirPodsMaxColor(saved?.variant) ? saved.variant : null,
+  };
 }
 
 export function accessoryStorageKey(packId: string, memberId: string, accessoryId: string): string {

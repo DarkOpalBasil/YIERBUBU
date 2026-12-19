@@ -1,8 +1,12 @@
-import type { AirPodsMaxColor } from './accessories';
+import { BUILTIN_AIRPODS_MAX_ID, EARPODS_MODEL_ID, type AirPodsMaxColor, type HeadphoneModel } from './accessories';
+import type { FrameHeadphonesState } from './characters/types';
 import type { IdleKind } from './idleActions';
 
 export const HEADPHONE_PUT_ON_MS = 1_850;
 export const HEADPHONE_TAKE_OFF_MS = 1_550;
+// 逐侧戴摘。桌面端的退出超时需覆盖完整摘下时长。
+export const EARPODS_PUT_ON_MS = 3_400;
+export const EARPODS_TAKE_OFF_MS = 3_333;
 
 export type HeadphonePhase = 'off' | 'puttingOn' | 'wearing' | 'takingOff';
 
@@ -12,12 +16,7 @@ export type PendingAfterTakeOff =
   | { readonly kind: 'characterSwitch' }
   | { readonly kind: 'exit' };
 
-export type HeadphoneFrameState =
-  | { readonly kind: 'wearing'; readonly color?: AirPodsMaxColor | null }
-  | { readonly kind: 'transition'; readonly progress: number; readonly reverse: boolean; readonly color?: AirPodsMaxColor | null };
-
 // 叠叠乐由同伴拨掉戴好的耳机，其余不兼容动作需先自行摘下。
-// 喝热茶、喝奶茶、吃泡面、吃鸡腿、吹口哨、抠鼻屎可直接戴着耳机执行。
 export function actionRequiresHeadphonesOff(kind: IdleKind): boolean {
   return (
     kind === 'cheekRub'
@@ -25,7 +24,6 @@ export function actionRequiresHeadphonesOff(kind: IdleKind): boolean {
     || kind === 'headStack'
     || kind === 'makeup'
     || kind === 'fishing'
-    || kind === 'phone'
     || kind === 'sleep'
   );
 }
@@ -38,6 +36,9 @@ export interface HeadphoneAdvanceResult {
 export class HeadphoneController {
   desired = false;
   configuredColor: AirPodsMaxColor | null = null;
+  configuredModel: HeadphoneModel = BUILTIN_AIRPODS_MAX_ID;
+  // 切换型号时先用旧型号摘下，完全回到 off 后才读取最新选择。
+  private activeModel: HeadphoneModel = BUILTIN_AIRPODS_MAX_ID;
   phase: HeadphonePhase = 'off';
   progress = 0;
   private startedAt = 0;
@@ -51,9 +52,11 @@ export class HeadphoneController {
     now: number,
     blockedNow: boolean,
     configuredColor: AirPodsMaxColor | null = null,
+    model: HeadphoneModel = BUILTIN_AIRPODS_MAX_ID,
   ): void {
     this.desired = enabled;
     this.configuredColor = configuredColor;
+    this.configuredModel = model;
     this.pending = null;
     this.phase = 'off';
     this.progress = 0;
@@ -63,10 +66,6 @@ export class HeadphoneController {
     if (enabled && !blockedNow) {
       this.startPutOn(now);
     }
-  }
-
-  setConfiguredColor(color: AirPodsMaxColor | null): void {
-    this.configuredColor = color;
   }
 
   setDesired(enabled: boolean, now: number, blockedNow: boolean): void {
@@ -80,6 +79,11 @@ export class HeadphoneController {
     if (enabled) {
       if (blockedNow) {
         this.pausedForBlocker = true;
+        return;
+      }
+      if (this.phase !== 'off' && this.activeModel !== this.configuredModel) {
+        this.pausedForBlocker = true;
+        if (this.phase !== 'takingOff') this.startTakeOff(now);
         return;
       }
       this.pausedForBlocker = false;
@@ -129,16 +133,17 @@ export class HeadphoneController {
     if (this.pending?.kind !== 'idle') return;
     // Only sample the transition once we know the pending action may be discarded.
     this.pending = null;
-    this.advance(now);
     this.pausedForBlocker = false;
-    if (this.desired) this.startPutOn(now);
+    if (this.desired) this.setDesired(true, now, false);
+    else this.advance(now);
   }
 
   // 当出场动画、需摘耳机的动作、休息提醒或交班切换全部结束后调用。
   onBlockerFinished(now: number, stillBlocked: boolean): boolean {
     if (stillBlocked || this.pending) return false;
     // 探头时关闭耳机，若同伴还没拍到就退场，按最新偏好自行摘下。
-    if (this.phase === 'wearing' && !this.desired) {
+    if (this.phase === 'wearing' && (!this.desired || this.activeModel !== this.configuredModel)) {
+      this.pausedForBlocker = this.desired;
       this.startTakeOff(now);
       return true;
     }
@@ -167,46 +172,47 @@ export class HeadphoneController {
     return this.phase === 'wearing';
   }
 
-  frameState(): HeadphoneFrameState | null {
-    if (this.phase === 'wearing') return { kind: 'wearing', color: this.configuredColor };
+  isWearingEarPods(): boolean {
+    return this.isVisiblyWorn() && this.activeModel === EARPODS_MODEL_ID;
+  }
+
+  frameState(): FrameHeadphonesState | null {
+    if (this.phase === 'off') return null;
+    const appearance = this.activeModel === EARPODS_MODEL_ID
+      ? { model: EARPODS_MODEL_ID } : { color: this.configuredColor };
+    return this.phase === 'wearing' ? { kind: 'wearing', ...appearance }
+      : { kind: 'transition', progress: this.progress, reverse: this.phase === 'takingOff', ...appearance };
+  }
+
+  advance(now: number): HeadphoneAdvanceResult {
+    if (!this.isTransitioning()) return { readyAction: null, changed: false };
+    const puttingOn = this.phase === 'puttingOn';
+    const duration = this.activeModel === EARPODS_MODEL_ID
+      ? (puttingOn ? EARPODS_PUT_ON_MS : EARPODS_TAKE_OFF_MS)
+      : (puttingOn ? HEADPHONE_PUT_ON_MS : HEADPHONE_TAKE_OFF_MS);
+    const distance = puttingOn ? 1 - this.startProgress : this.startProgress;
+    const t = Math.max(0, now - this.startedAt) / Math.max(1, distance * duration);
+    if (t >= 1) return { readyAction: this.finishTransition(), changed: true };
+    this.progress = puttingOn ? this.startProgress + distance * t : distance * (1 - t);
+    return { readyAction: null, changed: false };
+  }
+
+  finishTransition(): PendingAfterTakeOff | null {
     if (this.phase === 'puttingOn') {
-      return { kind: 'transition', progress: this.progress, reverse: false, color: this.configuredColor };
-    }
-    if (this.phase === 'takingOff') {
-      return { kind: 'transition', progress: this.progress, reverse: true, color: this.configuredColor };
+      this.progress = 1;
+      this.phase = 'wearing';
+    } else if (this.phase === 'takingOff') {
+      this.progress = 0;
+      this.phase = 'off';
+      const readyAction = this.pending;
+      this.pending = null;
+      return readyAction;
     }
     return null;
   }
 
-  advance(now: number): HeadphoneAdvanceResult {
-    if (this.phase === 'puttingOn') {
-      const span = Math.max(1, (1 - this.startProgress) * HEADPHONE_PUT_ON_MS);
-      const t = Math.max(0, Math.min(1, (now - this.startedAt) / span));
-      this.progress = this.startProgress + (1 - this.startProgress) * t;
-      if (t >= 1) {
-        this.progress = 1;
-        this.phase = 'wearing';
-        return { readyAction: null, changed: true };
-      }
-      return { readyAction: null, changed: false };
-    }
-    if (this.phase === 'takingOff') {
-      const span = Math.max(1, this.startProgress * HEADPHONE_TAKE_OFF_MS);
-      const t = Math.max(0, Math.min(1, (now - this.startedAt) / span));
-      this.progress = this.startProgress * (1 - t);
-      if (t >= 1) {
-        this.progress = 0;
-        this.phase = 'off';
-        const readyAction = this.pending;
-        this.pending = null;
-        return { readyAction, changed: true };
-      }
-      return { readyAction: null, changed: false };
-    }
-    return { readyAction: null, changed: false };
-  }
-
   private startPutOn(now: number): void {
+    if (this.phase === 'off') this.activeModel = this.configuredModel;
     this.startProgress = this.progress;
     this.startedAt = now;
     this.phase = 'puttingOn';

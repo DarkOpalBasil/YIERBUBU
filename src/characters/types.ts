@@ -218,9 +218,13 @@ export interface ActiveActionFrame {
   readonly pointer?: { readonly x: number; readonly y: number; readonly amount: number };
 }
 
-export type FrameHeadphonesState =
-  | { readonly kind: 'wearing'; readonly color?: string | null }
-  | { readonly kind: 'transition'; readonly progress: number; readonly reverse: boolean; readonly color?: string | null };
+export type FrameHeadphonesState = {
+  readonly model?: string;
+  readonly color?: string | null;
+} & (
+  | { readonly kind: 'wearing' }
+  | { readonly kind: 'transition'; readonly progress: number; readonly reverse: boolean }
+);
 
 export interface FrameAccessorySelection {
   readonly enabled: boolean;

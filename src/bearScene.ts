@@ -1,4 +1,5 @@
-import { resolveAirPodsMaxColor, type AirPodsMaxColor } from './accessories';
+import { EARPODS_MODEL_ID, type WornHeadphones } from './accessories';
+import { drawWornEarPods, type EarCenters } from './earPods';
 import { drawAirPodsMaxCups, drawAirPodsMaxHeadband } from './airpodsMax';
 import {
   beginKeyboard, drawKeyboard, finishKeyboard, keyboardCenterX, keyboardLeftAt, referenceKeyPoint,
@@ -213,7 +214,7 @@ function makeTypingTurnPose(character: Character, t: number, rub = 0, gather = 0
   addEar(rightEar, mix(16.6, 15.2, t), mix(16.1, 15.8, t), rightTilt, t < 0.5, false);
   const hitPath = new Path2D(paths.outline);
   hitPath.addPath(ears);
-  return { paths, yierEars: { ears, frontEar, frontClip }, hitPath };
+  return { paths, yierEars: { ears, frontEar, frontClip, leftEar, rightEar }, hitPath };
 }
 
 // 只缓存实际画过的角度；长按和反复换键可以复用同一组轮廓及命中区域。
@@ -394,6 +395,7 @@ function drawPhoneSweat(ctx: CanvasRenderingContext2D, beat: number, opacity: nu
 }
 
 interface HeadRenderResult {
+  earPods?: { ears: EarCenters; turn: number };
   hitArea: HeadHitArea;
   transform: DOMMatrix;
   paths: HeadPaths;
@@ -404,7 +406,7 @@ function drawHead(
   bothExtended: number, neckLift: number, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, bodyPaths: readonly Path2D[] | undefined, gather = 0, align = 0,
   deskIdle?: BearIdlePose | null, gazeOffset?: Point, typingTurn?: number,
-  wearingHeadphones = false, headphoneColor?: AirPodsMaxColor | null,
+  headphones: WornHeadphones = null,
 ): HeadRenderResult {
   const rightReach = right?.reach ?? 0;
   const rightTurn = rightReach * (right?.headTurn ?? 0);
@@ -479,30 +481,34 @@ function drawHead(
     : headWithEars(outline, { x: bubuLeftEarX, y: 40 }, restingNearEar));
   // 抬爪时按朝左的原帧排列耳朵、脸颊和视线。
   const mirrored = facing === 'right';
-  const leftEarX = mirrored ? 57 : swivelLeftEar.x;
-  const leftEarY = mirrored ? 50 : swivelLeftEar.y;
-  const rightEarX = mix(centered ? 175 : nearEarX, mirrored ? 159 : swivelRightEar.x, gather) + 2 * align;
-  const rightEarY = mix(40, mirrored ? 35 : swivelRightEar.y, gather) + 2 * align;
   const eatEarL = eatPose ? eatPose.earLift * 2.5 : 0;
   const eatEarR = eatPose ? eatPose.earLift * 1.7 : 0;
   const eatEarTilt = eatPose ? eatPose.earLift * 0.055 : 0;
   const hpTurn = centered ? 0.5 : faceTurn;
-  const resolvedHpColor = wearingHeadphones ? resolveAirPodsMaxColor(character, headphoneColor) : null;
+  const resolvedHpColor = headphones === EARPODS_MODEL_ID ? null : headphones;
+  // 耳廓、描边裁剪与耳塞共用耳心。打字转头时直接使用已缓存的姿势。
+  const turnedEars = turnedHead?.bubuEars ?? turnedHead?.yierEars;
+  const leftEar = turnedEars?.leftEar ?? {
+    x: mix(centered ? 69 : isBubu ? bubuLeftEarX : 67, mirrored ? 57 : swivelLeftEar.x, gather) - eatEarL * 0.25,
+    y: mix(isBubu ? 40 : 41, mirrored ? 50 : swivelLeftEar.y, gather) - eatEarL,
+  };
+  const rightEar = turnedEars?.rightEar ?? {
+    x: mix(centered ? 175 : nearEarX, mirrored ? 159 : swivelRightEar.x, gather) + 2 * align + eatEarR * 0.2,
+    y: mix(40, mirrored ? 35 : swivelRightEar.y, gather) + 2 * align + (centered && !isBubu ? 1 : 0) - eatEarR,
+  };
+  const earPods = headphones === EARPODS_MODEL_ID ? { ears: { leftEar, rightEar }, turn: hpTurn } : undefined;
   if (resolvedHpColor) drawAirPodsMaxHeadband(ctx, resolvedHpColor, 0, hpTurn);
-  if (turnedHead?.bubuEars) {
-    const { leftEar, rightEar, leftTilt, rightTilt } = turnedHead.bubuEars;
-    drawBubuEar(ctx, leftEar.x, leftTilt, leftEar.y);
+  if (isBubu) {
+    drawBubuEar(ctx, leftEar.x, turnedHead?.bubuEars?.leftTilt ?? -0.32 - eatEarTilt, leftEar.y);
+    const rightTilt = turnedHead?.bubuEars?.rightTilt ?? (centered ? 0.32 : nearEarTilt) + eatEarTilt;
     drawBubuEar(ctx, rightEar.x, rightTilt, rightEar.y);
   } else if (turnedHead?.yierEars) {
     ctx.fillStyle = ink;
     ctx.fill(turnedHead.yierEars.ears);
-  } else if (isBubu) {
-    drawBubuEar(ctx, mix(centered ? 69 : bubuLeftEarX, leftEarX, gather) - eatEarL * 0.25, -0.32 - eatEarTilt, mix(40, leftEarY, gather) - eatEarL);
-    drawBubuEar(ctx, rightEarX + eatEarR * 0.2, (centered ? 0.32 : nearEarTilt) + eatEarTilt, rightEarY - eatEarR);
   } else {
     ctx.fillStyle = ink;
-    oval(ctx, mix(centered ? 69 : 67, leftEarX, gather) - eatEarL * 0.25, mix(41, leftEarY, gather) - eatEarL, centered ? 15.6 : 15.2, 15.8, -0.32 - eatEarTilt);
-    if (centered) oval(ctx, rightEarX + eatEarR * 0.2, rightEarY + 1 - eatEarR, 15.6, 15.8, 0.32 + eatEarTilt);
+    oval(ctx, leftEar.x, leftEar.y, centered ? 15.6 : 15.2, 15.8, -0.32 - eatEarTilt);
+    if (centered) oval(ctx, rightEar.x, rightEar.y, 15.6, 15.8, 0.32 + eatEarTilt);
   }
 
   ctx.fillStyle = colors[character].fur;
@@ -542,7 +548,7 @@ function drawHead(
     ctx.save();
     if (!centered) {
       ctx.clip(
-        turnedHead?.bubuEars?.clip ?? (gather > 0 || eatEarR > 0.01 ? makeEarClip(rightEarX + eatEarR * 0.2, rightEarY - eatEarR) : bubuHeadStrokeClip),
+        turnedHead?.bubuEars?.clip ?? (gather > 0 || eatEarR > 0.01 ? makeEarClip(rightEar.x, rightEar.y) : bubuHeadStrokeClip),
         'evenodd',
       );
     }
@@ -580,7 +586,7 @@ function drawHead(
       ctx.restore();
     }
   }
-  else if (!isBubu && !centered) oval(ctx, rightEarX + eatEarR * 0.2, rightEarY - eatEarR, 16.6, 16.1, 0.35 + eatEarTilt);
+  else if (!isBubu && !centered) oval(ctx, rightEar.x, rightEar.y, 16.6, 16.1, 0.35 + eatEarTilt);
   if (rub.amount < 1) {
     ctx.save();
     ctx.globalAlpha *= 1 - rub.amount;
@@ -651,11 +657,11 @@ function drawHead(
     ctx.lineWidth = 1.65;
     ctx.stroke(rubMouth);
     ctx.restore();
-    drawRubbingPaw(ctx, rub, character);
+    if (!earPods) drawRubbingPaw(ctx, rub, character);
   }
   if (whistle) drawWhistleNotes(ctx, whistle, 1 - rub.amount);
   ctx.restore();
-  return { hitArea, transform, paths };
+  return { hitArea, transform, paths, earPods };
 }
 
 function shoulderUnderHead(shoulder: Point, control: Point, overlap: number): Point {
@@ -1037,7 +1043,7 @@ export function drawBearScene(
   workstation: Workstation, character: Character, facing: Facing, rub: HeadRubMotion,
   sweat: SweatMotion | null, chair?: ChairMotion, workstationOpacity = 1, deskIdle?: BearIdlePose | null,
   characterOnly = false, gazeOffset?: Point, typingOffset?: Point, cleanFrame = false,
-  wearingHeadphones = false, headphoneColor?: AirPodsMaxColor | null,
+  headphones: WornHeadphones = null,
 ): HeadHitArea {
   const { mouse } = workstation;
   const seatBlend = chair?.seatBlend ?? 0;
@@ -1266,8 +1272,17 @@ export function drawBearScene(
   }
   // 肩膀探向前排时，头只跟进一部分，留出键帽上方的视线。
   const head = drawHead(ctx, left, right, bothExtended, neckLift + typingShiftY * 0.55, character, headFacing, rub, sweat, bodyPaths,
-    chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset, typingTurn, wearingHeadphones, headphoneColor);
+    chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset, typingTurn, headphones);
   ctx.restore();
+  if (head.earPods) {
+    drawWornEarPods(ctx, bodyInScene, head.transform, head.earPods.ears, head.earPods.turn);
+    if (rub.amount > 0) {
+      ctx.save();
+      applyBearStyle(ctx, bodyInScene.multiply(head.transform), character);
+      drawRubbingPaw(ctx, rub, character);
+      ctx.restore();
+    }
+  }
   if (nosePick) {
     ctx.save();
     if (!characterOnly && workstationOpacity > 0) clipAboveKeyboard(ctx, -1);
@@ -1284,7 +1299,7 @@ export function drawBearScene(
   } else if (tea) {
     drawTeaMugAndArms(ctx, character, tea, bearToScene);
   } else if (boba) {
-    drawBobaCupAndArms(ctx, character, boba, head.transform, bearToScene, wearingHeadphones);
+    drawBobaCupAndArms(ctx, character, boba, head.transform, bearToScene, headphones !== null && headphones !== EARPODS_MODEL_ID);
   } else if (noodle) {
     drawNoodleCupAndArms(ctx, character, noodle, head.transform, bearToScene);
   } else if (drumstick) {

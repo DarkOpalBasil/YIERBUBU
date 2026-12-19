@@ -29,7 +29,9 @@ import {
   type IdleKind,
 } from './idleActions';
 import { characterSwitchMs } from './characterSwitch';
-import { headStackDurationMs, headStackNextBeatIn, headphoneFlightMs, stackStartMs } from './headStackMotion';
+import {
+  earPodsContactMs, earPodsFallMs, headStackDurationMs, headStackNextBeatIn, headphoneFlightMs, stackStartMs,
+} from './headStackMotion';
 import { stretchDurationMs } from './stretchMotion';
 import { whistleDurationMs } from './whistle';
 import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
@@ -51,9 +53,7 @@ import {
   drawRestReminderButton, drawRestReminderTitle, positionRestReminderButton, restReminderButtonDelayMs,
   restReminderResponseMs, restReminderSceneOffset, restReminderTitleFrameMs,
 } from './restReminder';
-import {
-  BUILTIN_AIRPODS_MAX_ID, accessoryStorageKey, isAirPodsMaxColor, type AirPodsMaxColor, type SavedAccessoryState,
-} from './accessories';
+import { headphonePreference, type SavedAccessoryState } from './accessories';
 import { actionRequiresHeadphonesOff, HeadphoneController } from './headphoneState';
 
 // 按键进度从 0 到 1。重敲时只需抬到接触点上方，不必整只爪子收回。
@@ -219,11 +219,6 @@ const idleDescriptions: Record<IdleKind, string> = {
   sleep: '正在打瞌睡',
 };
 
-function idleEnterDuration(kind: IdleKind, character: Character): number {
-  if (kind === 'headStack') return stackStartMs(character);
-  return kind === 'fishing' ? fishingEnterMs : deskIdleEnterMs[kind];
-}
-
 const canvas = document.querySelector<HTMLCanvasElement>('#bear-scene');
 const status = document.querySelector<HTMLParagraphElement>('#press-status');
 const characters = document.querySelector<HTMLFieldSetElement>('#characters');
@@ -318,9 +313,16 @@ async function startBearScene(
   let exitStartedAt: number | null = null;
   let pendingExit = false;
   const headphones = new HeadphoneController();
-  let startupHeadphones = false;
-  let startupHeadphoneColor: AirPodsMaxColor | null = null;
-  let accessoryStates: Record<string, SavedAccessoryState> = {};
+  function idleEnterDuration(kind: IdleKind, character: Character): number {
+    if (kind === 'headStack') {
+      // 只在耳塞落下的几百毫秒内继续逐帧绘制，之后仍按原动作节拍刷新。
+      return headphones.isWearingEarPods() ? earPodsContactMs(character) + earPodsFallMs : stackStartMs(character);
+    }
+    return kind === 'fishing' ? fishingEnterMs : deskIdleEnterMs[kind];
+  }
+
+  let accessoryStates: Readonly<Record<string, SavedAccessoryState>> = {};
+  let startupHeadphones = headphonePreference();
   let nativeFrameEnabled = true;
   let nativeFrameVisible = false;
   let nativeFrameTimer: number | undefined;
@@ -472,10 +474,8 @@ async function startBearScene(
         startupSelectionVersion = settings.selectionVersion ?? 1;
       }
       projectionEnabled = settings.preferences.keyProjection;
-      accessoryStates = { ...(settings.preferences.accessories ?? {}) };
-      const savedHp = accessoryStates[accessoryStorageKey('builtin', '', BUILTIN_AIRPODS_MAX_ID)];
-      startupHeadphones = savedHp ? Boolean(savedHp.enabled) : Boolean(settings.preferences.headphones);
-      startupHeadphoneColor = savedHp && isAirPodsMaxColor(savedHp.variant) ? savedHp.variant : null;
+      accessoryStates = settings.preferences.accessories ?? {};
+      startupHeadphones = headphonePreference(accessoryStates, settings.preferences.headphones);
       restPreferences = settings.preferences.restReminder ?? defaultRestReminder;
       workstation.devicesFacePet = settings.preferences.devicesFacePet;
       passThroughCursor = settings.passThroughCursor ?? null;
@@ -524,10 +524,11 @@ async function startBearScene(
   let entranceStartedAt: number | null = isHidden() || restoreExternal || !actionRegistry.planEntrance().animate
     ? null : performance.now();
   headphones.initFromPreference(
-    startupHeadphones,
+    startupHeadphones.enabled,
     performance.now(),
     entranceStartedAt !== null || Boolean(restoreExternal) || isHidden(),
-    startupHeadphoneColor,
+    startupHeadphones.color,
+    startupHeadphones.model,
   );
   const inputs = new Map<string, KeyMotion>();
   const motions = new Map<KeyPlacement, KeyMotion>();
@@ -1181,9 +1182,10 @@ async function startBearScene(
         scheduleIdleTick(now);
       }
     }
-    if (deskIdle?.kind === 'headStack' && deskIdle.pose.swatMs >= headphoneFlightMs && headphones.isVisiblyWorn()) {
-      // 耳机被键盘完全遮住，退场结束再按当前偏好戴回。
-      headphones.resetToOff();
+    if (deskIdle?.kind === 'headStack' && headphones.isVisiblyWorn()) {
+      const fallen = headphones.isWearingEarPods()
+        ? deskIdle.pose.impactMs >= earPodsFallMs : deskIdle.pose.swatMs >= headphoneFlightMs;
+      if (fallen) headphones.resetToOff();
     }
     // Resolve idle exits and queued actions before applying deferred headphone preferences.
     // This may be the last scheduled frame after waking from a long idle.
@@ -1374,14 +1376,14 @@ async function startBearScene(
   }
 
   function applyAccessoryPreferences(prefs: PetPreferences): void {
-    accessoryStates = { ...(prefs.accessories ?? {}) };
-    const savedHp = accessoryStates[accessoryStorageKey('builtin', '', BUILTIN_AIRPODS_MAX_ID)];
-    const hpEnabled = savedHp ? Boolean(savedHp.enabled) : Boolean(prefs.headphones);
-    const hpColor = savedHp && isAirPodsMaxColor(savedHp.variant) ? savedHp.variant : null;
-    const colorChanged = headphones.configuredColor !== hpColor;
-    headphones.setConfiguredColor(hpColor);
-    if (hpEnabled !== headphones.desired) {
-      setHeadphonesEnabled(hpEnabled);
+    accessoryStates = prefs.accessories ?? {};
+    const { enabled, color, model } = headphonePreference(accessoryStates, prefs.headphones);
+    const colorChanged = headphones.configuredColor !== color;
+    const modelChanged = headphones.configuredModel !== model;
+    headphones.configuredModel = model;
+    headphones.configuredColor = color;
+    if (enabled !== headphones.desired || (enabled && modelChanged)) {
+      setHeadphonesEnabled(enabled);
     } else if (colorChanged || activeVectorRuntime) {
       render();
     }
@@ -1400,6 +1402,8 @@ async function startBearScene(
       return;
     }
     if (activeIdle && !restReminder && !actionRequiresHeadphonesOff(activeIdle.kind)) {
+      // 玩手机时已超过长待机阈值，换耳机后重新计时，避免立即轮换到钓鱼。
+      if (activeIdle.kind === 'phone') lastActivityAt = now;
       activeIdle = null;
       idleExit = null;
     }
@@ -2648,7 +2652,10 @@ async function startBearScene(
       wakeFromIdle('cancel');
       // 下班跳过退场。用取消时的姿势判断耳机是否已被拍落，避免重复摘下。
       const from = idleExit?.kind === 'desk' ? idleExit.from : null;
-      if (from?.kind === 'headStack' && from.pose.swatMs >= 0 && headphones.isVisiblyWorn()) headphones.resetToOff();
+      if (from?.kind === 'headStack' && headphones.isVisiblyWorn()) {
+        const contact = headphones.isWearingEarPods() ? from.pose.impactMs : from.pose.swatMs;
+        if (contact >= 0) headphones.resetToOff();
+      }
       idleExit = null;
       stopHeadRub();
       stopCheekPinch(true);
@@ -2686,13 +2693,9 @@ async function startBearScene(
       if (activeVectorRuntime && !activeVectorRuntime.controller.isTimelineLocked) activeVectorRuntime.controller.reset();
       vectorIdle = undefined;
       vectorHandoff = null;
-      if (headphones.phase === 'puttingOn') {
-        headphones.phase = 'wearing';
-        headphones.progress = 1;
-      } else if (headphones.phase === 'takingOff') {
-        headphones.phase = 'off';
-        headphones.progress = 0;
-        headphones.pending = null;
+      if (headphones.isTransitioning()) {
+        headphones.finishTransition();
+        updateSceneLabel();
       }
       if (restReminder) {
         const now = performance.now();

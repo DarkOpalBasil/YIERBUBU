@@ -924,7 +924,9 @@ fn exit_animation_timeout_ms(
     store: &CharacterPackStore,
 ) -> Option<u64> {
     if selection.is_builtin() {
-        return Some(2850);
+        // 切换型号时，偏好已写入新型号，画面可能仍在摘旧耳机。
+        // 按最长的 EarPods 摘下动作（3333 ms）留出余量，正常退出由前端完成事件立即结束。
+        return Some(2850 + 3650);
     }
     if !selection_has_exit_animation(selection, store) {
         return None;
@@ -2273,7 +2275,7 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 async_runtime::spawn_blocking(move || destroy_pet_menu(&menu_app));
             }
             let active_selection = current_active_selection(&desktop);
-            let Some(base_exit_timeout_ms) =
+            let Some(exit_timeout_ms) =
                 exit_animation_timeout_ms(&active_selection, &desktop.pack_store)
             else {
                 if desktop.visible.load(Ordering::Relaxed) {
@@ -2285,15 +2287,6 @@ pub fn run_menu_action(app: &AppHandle, action: MenuAction) -> Result<(), String
                 app.exit(0);
                 return Ok(());
             };
-            let wearing_headphones = active_selection.is_builtin() && {
-                let prefs = &desktop.file.lock().unwrap().saved.preferences;
-                prefs
-                    .accessories
-                    .get(&format!("builtin:{BUILTIN_AIRPODS_MAX_ID}"))
-                    .map(|s| s.enabled)
-                    .unwrap_or(prefs.headphones)
-            };
-            let exit_timeout_ms = base_exit_timeout_ms + if wearing_headphones { 1850 } else { 0 };
             if let Some(window) = app.get_webview_window("main") {
                 if !desktop.visible.load(Ordering::Relaxed) {
                     let _ = set_visible(&window, &desktop, true);
@@ -4065,7 +4058,7 @@ mod tests {
         ));
         assert_eq!(
             exit_animation_timeout_ms(&CharacterSelection::builtin_yier(), &store),
-            Some(2850)
+            Some(6500)
         );
         assert_eq!(
             exit_animation_timeout_ms(

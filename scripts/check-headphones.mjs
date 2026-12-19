@@ -24,6 +24,10 @@ const modUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].t
 const {
   HEADPHONE_PUT_ON_MS,
   HEADPHONE_TAKE_OFF_MS,
+  EARPODS_PUT_ON_MS,
+  EARPODS_TAKE_OFF_MS,
+  EARPODS_MODEL_ID,
+  headphonePreference,
   HeadphoneController,
   actionRequiresHeadphonesOff,
   AIRPODS_MAX_COLORS,
@@ -35,10 +39,10 @@ const {
 } = await import(modUrl);
 
 // 1. Action classification: wear-compatible vs must-take-off
-for (const keep of ['tea', 'boba', 'noodle', 'drumstick', 'whistle', 'nosePick']) {
+for (const keep of ['phone', 'tea', 'boba', 'noodle', 'drumstick', 'whistle', 'nosePick']) {
   assert.equal(actionRequiresHeadphonesOff(keep), false, `${keep} should keep wearing headphones`);
 }
-for (const off of ['cheekRub', 'stretch', 'headStack', 'makeup', 'fishing', 'phone', 'sleep']) {
+for (const off of ['cheekRub', 'stretch', 'headStack', 'makeup', 'fishing', 'sleep']) {
   assert.equal(actionRequiresHeadphonesOff(off), true, `${off} needs headphones off during the main pose`);
 }
 
@@ -200,9 +204,72 @@ for (const off of ['cheekRub', 'stretch', 'headStack', 'makeup', 'fishing', 'pho
   const hp = new HeadphoneController();
   hp.initFromPreference(true, 0, false, null);
   assert.equal(hp.configuredColor, null);
-  hp.setConfiguredColor('purple');
+  hp.configuredColor = 'purple';
   hp.advance(HEADPHONE_PUT_ON_MS);
   assert.deepEqual(hp.frameState(), { kind: 'wearing', color: 'purple' });
+}
+
+// EarPods share the saved switch but never inherit or overwrite the Max color.
+{
+  assert.deepEqual(headphonePreference({}, true), { enabled: true, model: BUILTIN_AIRPODS_MAX_ID, color: null });
+  assert.deepEqual(headphonePreference({
+    'builtin:airpodsMax': { enabled: false, model: 'unknown', variant: 'unknown' },
+  }, true), { enabled: false, model: BUILTIN_AIRPODS_MAX_ID, color: null });
+  assert.deepEqual(headphonePreference({
+    'builtin:airpodsMax': { enabled: true, model: EARPODS_MODEL_ID, variant: 'orange' },
+  }), { enabled: true, model: EARPODS_MODEL_ID, color: 'orange' });
+  for (const character of ['一二', '布布']) {
+    const [acc] = builtinAccessoriesFor(character);
+    assert.equal(acc.defaultModel, BUILTIN_AIRPODS_MAX_ID);
+    assert.deepEqual(acc.models.map(m => m.id), [BUILTIN_AIRPODS_MAX_ID, EARPODS_MODEL_ID]);
+  }
+  const hp = new HeadphoneController();
+  hp.initFromPreference(true, 0, false, 'orange', EARPODS_MODEL_ID);
+  let t = EARPODS_PUT_ON_MS / 2;
+  hp.advance(t);
+  assert.deepEqual(hp.frameState(), { kind: 'transition', model: 'earPods', progress: 0.5, reverse: false });
+  hp.setDesired(false, t, false);
+  hp.advance(t += EARPODS_TAKE_OFF_MS / 4);
+  assert.equal(hp.progress, 0.25);
+  hp.setDesired(true, t, false);
+  hp.advance(t += EARPODS_PUT_ON_MS);
+  assert.deepEqual(hp.frameState(), { kind: 'wearing', model: 'earPods' });
+  const stack = { kind: 'idle', idleKind: 'headStack', manual: true };
+  assert.equal(hp.requestTakeOffFor(stack, t), false);
+  assert.equal(hp.isWearingEarPods(), true);
+  assert.equal(hp.pending, null);
+  hp.resetToOff();
+  assert.equal(hp.onBlockerFinished(t, true), false);
+  assert.equal(hp.onBlockerFinished(t, false), true);
+  hp.advance(t += EARPODS_PUT_ON_MS);
+  hp.configuredModel = BUILTIN_AIRPODS_MAX_ID;
+  hp.setDesired(true, t, false);
+  assert.deepEqual(hp.frameState(), { kind: 'transition', model: 'earPods', progress: 1, reverse: true });
+  hp.advance(t += EARPODS_TAKE_OFF_MS);
+  assert.equal(hp.onBlockerFinished(t, false), true);
+  hp.advance(t += HEADPHONE_PUT_ON_MS);
+  assert.deepEqual(hp.frameState(), { kind: 'wearing', color: 'orange' });
+}
+
+// Switching back mid-removal reverses the same pair. Exit still waits for the visible model.
+{
+  const hp = new HeadphoneController();
+  hp.initFromPreference(true, 0, false, 'purple', EARPODS_MODEL_ID);
+  let t = EARPODS_PUT_ON_MS;
+  hp.advance(t);
+  hp.configuredModel = BUILTIN_AIRPODS_MAX_ID;
+  hp.setDesired(true, t, false);
+  hp.configuredModel = EARPODS_MODEL_ID;
+  hp.setDesired(true, t += EARPODS_TAKE_OFF_MS / 2, false);
+  assert.deepEqual(hp.frameState(), { kind: 'transition', model: EARPODS_MODEL_ID, progress: 0.5, reverse: false });
+  hp.finishTransition();
+  assert.equal(hp.isWearingEarPods(), true);
+  hp.configuredModel = BUILTIN_AIRPODS_MAX_ID;
+  hp.setDesired(true, t, false);
+  assert.equal(hp.requestTakeOffFor({ kind: 'exit' }, t + 1), true);
+  assert.equal(hp.advance(t + HEADPHONE_TAKE_OFF_MS).readyAction, null);
+  assert.deepEqual(hp.advance(t + EARPODS_TAKE_OFF_MS).readyAction, { kind: 'exit' });
+  assert.equal(hp.onBlockerFinished(t + EARPODS_TAKE_OFF_MS, false), false);
 }
 
 // 9. External vector character pack can register non-headphone accessories with color variants

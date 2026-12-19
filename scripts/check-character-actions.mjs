@@ -44,6 +44,11 @@ for (const [character, step, count, repeats] of [['一二', 80, 6, 6], ['布布'
   assert.equal(stack.headStackExitPoseAt(at(contact - 10), 50).swatMs, -60);
   assert.equal(stack.headStackExitPoseAt(at(contact + 10), 50).swatMs, 60);
   assert.equal(at(start - 1).frame, null);
+  assert.equal(at(start).impactMs, -step);
+  assert.equal(at(start + step).impactMs, 0);
+  assert.equal(at(start + step * (1 + count)).impactMs, step * count);
+  assert.equal(stack.headStackExitPoseAt(at(start), 100).impactMs, -step - 100);
+  assert.equal(stack.headStackExitPoseAt(at(start + step), 100).impactMs, 100);
   assert.equal(at(start - 200).hearts.amount, 0);
   const arriving = at(start - 80);
   assert(arriving.hearts.amount > 0 && arriving.hearts.amount < 1);
