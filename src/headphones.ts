@@ -1,5 +1,5 @@
-import type { AirPodsMaxColor } from './accessories';
-import { drawAirPodsMaxCups, drawAirPodsMaxHeadband } from './airpodsMax';
+import type { OverEarColor } from './accessories';
+import { drawHeadphoneCups, drawHeadphoneBand } from './overEarHeadphones';
 import { drawEarPodsInMotion, earPodsArmWidth, earPodsPose } from './earPods';
 import {
   bearToScene, bubuHead, bubuHeadStrokeClip, collar, colors, drawBubuEar, drawSceneChair, drawWorkstation,
@@ -161,7 +161,7 @@ function buildUnifiedTorsoSilhouette(l: CylinderPaw, r: CylinderPaw, headDy: num
   return p;
 }
 
-function transformMax(ctx: CanvasRenderingContext2D, dy: number, rotation: number, scale: number): void {
+function transformOverEar(ctx: CanvasRenderingContext2D, dy: number, rotation: number, scale: number): void {
   ctx.translate(119, 100 + dy);
   ctx.rotate(rotation);
   ctx.scale(scale, scale);
@@ -169,13 +169,13 @@ function transformMax(ctx: CanvasRenderingContext2D, dy: number, rotation: numbe
 }
 
 // 戴上（reverse=false, progress 0→1）与摘下（reverse=true, progress 1→0）专用帧渲染。
-export function drawAirPodsMaxTransitionFrame(
+export function drawOverEarTransitionFrame(
   ctx: CanvasRenderingContext2D,
   workstation: Workstation,
   character: Character,
   progressRaw: number,
   reverse: boolean,
-  hpColor: AirPodsMaxColor,
+  hpColor: OverEarColor,
 ): HeadHitArea {
   const p = clamp(progressRaw, 0, 1);
   const isBubu = character === '布布';
@@ -246,9 +246,9 @@ export function drawAirPodsMaxTransitionFrame(
     ctx.save();
     clipAboveKeyboard(ctx, -0.8);
     ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
-    transformMax(ctx, headDy + hpDy, hpRot, hpScale);
-    drawAirPodsMaxHeadband(ctx, hpColor, spread, 0);
-    drawAirPodsMaxCups(ctx, hpColor, spread, false, 0);
+    transformOverEar(ctx, headDy + hpDy, hpRot, hpScale);
+    drawHeadphoneBand(ctx, hpColor, spread, 0);
+    drawHeadphoneCups(ctx, hpColor, spread, false, 0);
     ctx.restore();
   }
 
@@ -280,12 +280,12 @@ export function drawAirPodsMaxTransitionFrame(
   return area;
 }
 
-// 共用原角色的五官、耳廓、坐姿与命中矩阵，只有 Max 需要前后两层的头梁与耳罩。
+// 共用原角色的五官、耳廓、坐姿与命中矩阵，头戴式耳机分前后两层绘制头梁与耳罩。
 function drawTransitionBear(
   ctx: CanvasRenderingContext2D, workstation: Workstation, character: Character,
   headTransform: DOMMatrix, lookDownY: number,
   chest?: { leftPaw: CylinderPaw; rightPaw: CylinderPaw; headDy: number },
-  max?: { hpDy: number; hpRot: number; hpScale: number; hpColor: AirPodsMaxColor; spread: number },
+  overEar?: { hpDy: number; hpRot: number; hpScale: number; hpColor: OverEarColor; spread: number },
 ): HeadHitArea {
   const isBubu = character === '布布';
   const paths = isBubu ? bubuHead : sideHead;
@@ -329,6 +329,7 @@ function drawTransitionBear(
   // 3) 键盘与鼠标（自适应当前配列与正反方向）
   drawWorkstation(ctx, workstation, character);
 
+  const sceneTransform = overEar ? ctx.getTransform() : undefined;
   // 4) 头部层 + 佩戴态耳机（耳朵始终在圆拱横梁前）
   ctx.save();
   ctx.transform(bearToScene.a, bearToScene.b, bearToScene.c, bearToScene.d, bearToScene.e, bearToScene.f);
@@ -340,11 +341,11 @@ function drawTransitionBear(
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  if (max) {
-    const { hpDy, hpRot, hpScale, hpColor, spread } = max;
+  if (overEar) {
+    const { hpDy, hpRot, hpScale, hpColor, spread } = overEar;
     ctx.save();
-    transformMax(ctx, hpDy, hpRot, hpScale);
-    drawAirPodsMaxHeadband(ctx, hpColor, spread, 0);
+    transformOverEar(ctx, hpDy, hpRot, hpScale);
+    drawHeadphoneBand(ctx, hpColor, spread, 0, sceneTransform);
     ctx.restore();
   }
 
@@ -394,11 +395,11 @@ function drawTransitionBear(
   ctx.strokeStyle = ink;
   ctx.stroke(smile);
 
-  if (max) {
-    const { hpDy, hpRot, hpScale, hpColor, spread } = max;
+  if (overEar) {
+    const { hpDy, hpRot, hpScale, hpColor, spread } = overEar;
     ctx.save();
-    transformMax(ctx, hpDy, hpRot, hpScale);
-    drawAirPodsMaxCups(ctx, hpColor, spread, true, 0);
+    transformOverEar(ctx, hpDy, hpRot, hpScale);
+    drawHeadphoneCups(ctx, hpColor, spread, true, 0);
     ctx.restore();
   }
   ctx.restore();

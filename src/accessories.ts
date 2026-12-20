@@ -2,8 +2,10 @@ import type { AccessorySummary, AccessoryVariantSummary, LegacyCharacterName } f
 
 export const BUILTIN_AIRPODS_MAX_ID = 'airpodsMax';
 export const EARPODS_MODEL_ID = 'earPods';
-export type HeadphoneModel = typeof BUILTIN_AIRPODS_MAX_ID | typeof EARPODS_MODEL_ID;
-export type WornHeadphones = AirPodsMaxColor | typeof EARPODS_MODEL_ID | null;
+export const BEIHAI_BEAR_MODEL_ID = 'beihaiBear';
+export type HeadphoneModel = typeof HEADPHONE_MODELS[number]['id'];
+export type OverEarColor = AirPodsMaxColor | BeihaiBearColor;
+export type WornHeadphones = OverEarColor | typeof EARPODS_MODEL_ID | null;
 
 export type AirPodsMaxColor =
   | 'silver'
@@ -46,10 +48,29 @@ export function resolveAirPodsMaxColor(
   return isAirPodsMaxColor(configuredColor) ? configuredColor : defaultAirPodsMaxColorFor(character);
 }
 
-// 沿用原有配饰存储键。variant 始终保存 Max 的配色，白色 EarPods 不读写它。
+export const BEIHAI_BEAR_COLORS = [
+  { id: 'bear-black', label: '黑色', swatch: '#33373f' },
+  { id: 'bear-pink', label: '粉色', swatch: '#ffafc4' },
+  { id: 'bear-cat-black', label: '萌猫版黑色', swatch: 'linear-gradient(135deg, #33373f 60%, #2df516 60%)' },
+  { id: 'bear-cat-pink', label: '萌猫版粉色', swatch: 'linear-gradient(135deg, #ffafc4 60%, #fff 60%)' },
+] as const satisfies readonly AccessoryVariantSummary[];
+export type BeihaiBearColor = typeof BEIHAI_BEAR_COLORS[number]['id'];
+
+export function isBeihaiBearColor(value?: string | null): value is BeihaiBearColor {
+  return BEIHAI_BEAR_COLORS.some((color) => color.id === value);
+}
+
+export function resolveBeihaiBearColor(character: LegacyCharacterName, color?: string | null): BeihaiBearColor {
+  return isBeihaiBearColor(color) ? color : character === '布布' ? 'bear-black' : 'bear-pink';
+}
+
+// 原键保存总开关、型号和 Max 配色，北海巨熊的颜色单独记忆。
+const HEADPHONE_KEY = accessoryStorageKey('builtin', '', BUILTIN_AIRPODS_MAX_ID);
+export const BEIHAI_COLOR_KEY = accessoryStorageKey('builtin', '', BEIHAI_BEAR_MODEL_ID);
 const HEADPHONE_MODELS = Object.freeze([
   Object.freeze({ id: BUILTIN_AIRPODS_MAX_ID, label: 'AirPods Max' }),
   Object.freeze({ id: EARPODS_MODEL_ID, label: 'EarPods' }),
+  Object.freeze({ id: BEIHAI_BEAR_MODEL_ID, label: '北海巨熊' }),
 ]);
 
 export function builtinAccessoriesFor(character: LegacyCharacterName): readonly AccessorySummary[] {
@@ -75,12 +96,15 @@ export interface SavedAccessoryState {
 export function headphonePreference(
   accessories: Readonly<Record<string, SavedAccessoryState>> = {}, legacyEnabled = false,
 ) {
-  const saved = accessories[accessoryStorageKey('builtin', '', BUILTIN_AIRPODS_MAX_ID)];
-  const model: HeadphoneModel = saved?.model === EARPODS_MODEL_ID ? EARPODS_MODEL_ID : BUILTIN_AIRPODS_MAX_ID;
+  const saved = accessories[HEADPHONE_KEY];
+  const model = HEADPHONE_MODELS.find((m) => m.id === saved?.model)?.id ?? BUILTIN_AIRPODS_MAX_ID;
+  const bear = model === BEIHAI_BEAR_MODEL_ID;
+  const variant = bear ? accessories[BEIHAI_COLOR_KEY]?.variant : saved?.variant;
+  const validColor = bear ? isBeihaiBearColor : isAirPodsMaxColor;
   return {
     enabled: saved?.enabled ?? legacyEnabled,
     model,
-    color: isAirPodsMaxColor(saved?.variant) ? saved.variant : null,
+    color: validColor(variant) ? variant : null,
   };
 }
 

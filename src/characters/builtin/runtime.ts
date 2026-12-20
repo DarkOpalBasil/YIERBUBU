@@ -6,10 +6,10 @@ import { drawCheekPinchFrame } from '../../cheekPinch';
 import { drawCheekRubFrame } from '../../cheekRub';
 import { drawCharacterSwitch, switchHoldUntil } from '../../characterSwitch';
 import { smoothStep } from '../../drawUtils';
-import { EARPODS_MODEL_ID, resolveAirPodsMaxColor } from '../../accessories';
+import { BEIHAI_BEAR_MODEL_ID, EARPODS_MODEL_ID, resolveAirPodsMaxColor, resolveBeihaiBearColor } from '../../accessories';
 import { drawEntrance, entranceMs } from '../../entrance';
 import { drawExit, exitHoldUntil, exitMs } from '../../exit';
-import { drawAirPodsMaxTransitionFrame, drawEarPodsTransitionFrame } from '../../headphones';
+import { drawOverEarTransitionFrame, drawEarPodsTransitionFrame } from '../../headphones';
 import { drawHeadStackFrame } from '../../headStack';
 import { drawFishingFrame, fishingEntryFrame, fishingFrameMs } from '../../fishing';
 import { fishingChairMotion, fishingEnterMs, fishingHandoff } from '../../fishingChairMotion';
@@ -86,11 +86,13 @@ export function createBuiltinPackRuntime(): PackRuntime {
 
     // 1.5 Headphone put-on / take-off transition (uses both bear arms cleanly)
     const hp = frame.headphones ?? null;
-    const worn = !hp ? null : hp.model === EARPODS_MODEL_ID ? EARPODS_MODEL_ID : resolveAirPodsMaxColor(character, hp.color);
+    const worn = !hp ? null : hp.model === EARPODS_MODEL_ID ? EARPODS_MODEL_ID
+      : hp.model === BEIHAI_BEAR_MODEL_ID ? resolveBeihaiBearColor(character, hp.color)
+      : resolveAirPodsMaxColor(character, hp.color);
     if (hp?.kind === 'transition' && worn) {
       return headHitAreaToRegions(worn === EARPODS_MODEL_ID
         ? drawEarPodsTransitionFrame(ctx, workstation, character, hp.progress)
-        : drawAirPodsMaxTransitionFrame(ctx, workstation, character, hp.progress, hp.reverse, worn));
+        : drawOverEarTransitionFrame(ctx, workstation, character, hp.progress, hp.reverse, worn));
     }
 
     // 2. Exclusive cheek pinch gesture

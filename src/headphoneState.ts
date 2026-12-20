@@ -1,4 +1,6 @@
-import { BUILTIN_AIRPODS_MAX_ID, EARPODS_MODEL_ID, type AirPodsMaxColor, type HeadphoneModel } from './accessories';
+import {
+  BEIHAI_BEAR_MODEL_ID, BUILTIN_AIRPODS_MAX_ID, EARPODS_MODEL_ID, type OverEarColor, type HeadphoneModel,
+} from './accessories';
 import type { FrameHeadphonesState } from './characters/types';
 import type { IdleKind } from './idleActions';
 
@@ -35,10 +37,11 @@ export interface HeadphoneAdvanceResult {
 
 export class HeadphoneController {
   desired = false;
-  configuredColor: AirPodsMaxColor | null = null;
   configuredModel: HeadphoneModel = BUILTIN_AIRPODS_MAX_ID;
   // 切换型号时先用旧型号摘下，完全回到 off 后才读取最新选择。
   private activeModel: HeadphoneModel = BUILTIN_AIRPODS_MAX_ID;
+  private selectedColor: OverEarColor | null = null;
+  private activeColor: OverEarColor | null = null;
   phase: HeadphonePhase = 'off';
   progress = 0;
   private startedAt = 0;
@@ -46,17 +49,26 @@ export class HeadphoneController {
   pending: PendingAfterTakeOff | null = null;
   pausedForBlocker = false;
 
+  get configuredColor(): OverEarColor | null {
+    return this.selectedColor;
+  }
+
+  set configuredColor(color: OverEarColor | null) {
+    this.selectedColor = color;
+    if (this.activeModel === this.configuredModel) this.activeColor = color;
+  }
+
   // 启动时从持久化配置初始化：若有出场动画或其他阻塞态，则等结束后再自动播放戴耳机动画。
   initFromPreference(
     enabled: boolean,
     now: number,
     blockedNow: boolean,
-    configuredColor: AirPodsMaxColor | null = null,
+    configuredColor: OverEarColor | null = null,
     model: HeadphoneModel = BUILTIN_AIRPODS_MAX_ID,
   ): void {
     this.desired = enabled;
-    this.configuredColor = configuredColor;
     this.configuredModel = model;
+    this.configuredColor = configuredColor;
     this.pending = null;
     this.phase = 'off';
     this.progress = 0;
@@ -178,8 +190,9 @@ export class HeadphoneController {
 
   frameState(): FrameHeadphonesState | null {
     if (this.phase === 'off') return null;
-    const appearance = this.activeModel === EARPODS_MODEL_ID
-      ? { model: EARPODS_MODEL_ID } : { color: this.configuredColor };
+    const color = this.activeColor;
+    const appearance = this.activeModel === EARPODS_MODEL_ID ? { model: EARPODS_MODEL_ID }
+      : this.activeModel === BEIHAI_BEAR_MODEL_ID ? { model: BEIHAI_BEAR_MODEL_ID, color } : { color };
     return this.phase === 'wearing' ? { kind: 'wearing', ...appearance }
       : { kind: 'transition', progress: this.progress, reverse: this.phase === 'takingOff', ...appearance };
   }
@@ -212,7 +225,10 @@ export class HeadphoneController {
   }
 
   private startPutOn(now: number): void {
-    if (this.phase === 'off') this.activeModel = this.configuredModel;
+    if (this.phase === 'off') {
+      this.activeModel = this.configuredModel;
+      this.activeColor = this.configuredColor;
+    }
     this.startProgress = this.progress;
     this.startedAt = now;
     this.phase = 'puttingOn';

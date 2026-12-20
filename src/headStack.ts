@@ -5,8 +5,8 @@ import {
 import { bell, clipAboveKeyboard, mix, oval, smoothStep } from './drawUtils';
 import { drawFlyingBack, drawFlyingPaw, drawStackPose } from './headStackFrames';
 import { headphoneFlightMs, type HeadStackPose } from './headStackMotion';
-import { EARPODS_MODEL_ID, type AirPodsMaxColor, type WornHeadphones } from './accessories';
-import { drawAirPodsMaxCups, drawAirPodsMaxHeadband } from './airpodsMax';
+import { EARPODS_MODEL_ID, type OverEarColor, type WornHeadphones } from './accessories';
+import { drawHeadphoneCups, drawHeadphoneBand } from './overEarHeadphones';
 
 const wallX = 287;
 const restRub = { x: 0, y: 0, amount: 0 };
@@ -220,7 +220,7 @@ function drawVisitor(ctx: CanvasRenderingContext2D, guest: Character, pose: Head
 
 // 先在桌面坐标系裁到键盘后沿，再沿头部坐标让被拍到的一侧先落下。
 function drawFallingHeadphones(
-  ctx: CanvasRenderingContext2D, color: AirPodsMaxColor, head: DOMMatrix, t: number, turn: number,
+  ctx: CanvasRenderingContext2D, color: OverEarColor, head: DOMMatrix, t: number, turn: number,
 ): void {
   const shrink = 1 - 0.29 * smoothStep(t / 0.57);
   ctx.save();
@@ -231,8 +231,8 @@ function drawFallingHeadphones(
   ctx.scale(shrink, shrink);
   ctx.translate(-122, -94);
   const spread = 0.75 * bell(t, 0, 0.18, 0.67);
-  drawAirPodsMaxHeadband(ctx, color, spread, turn);
-  drawAirPodsMaxCups(ctx, color, spread, false, turn);
+  drawHeadphoneBand(ctx, color, spread, turn);
+  drawHeadphoneCups(ctx, color, spread, false, turn);
   ctx.restore();
 }
 
@@ -241,7 +241,7 @@ export function drawHeadStackFrame(
   headphones: WornHeadphones,
 ): void {
   const wired = headphones === EARPODS_MODEL_ID;
-  const max = wired ? null : headphones;
+  const overEar = wired ? null : headphones;
   if (pose.frame !== null) {
     drawStackPose(ctx, host, pose, wired);
     return;
@@ -257,16 +257,16 @@ export function drawHeadStackFrame(
   ctx.scale(zoom, zoom);
   ctx.translate(-310, -194);
   const worn = wired ? pose.impactMs < 0 : swatMs <= 0;
-  const space = max ? 1 - smoothStep((swatMs - 90) / (headphoneFlightMs - 90)) : 0;
-  const flinch = max ? bell(swatMs, 0, 75, 235) : 0;
+  const space = overEar ? 1 - smoothStep((swatMs - 90) / (headphoneFlightMs - 90)) : 0;
+  const flinch = overEar ? bell(swatMs, 0, 75, 235) : 0;
   const head = drawBearScene(ctx, null, null, workstation, host, 'left', restRub, null, undefined,
     1 - smoothStep(jump / 0.55), null, false,
     { x: 18 * lean, y: -8 * Math.sin(Math.PI * jump) },
     { x: -(24 + 14 * space) * lean, y: 4 * flinch }, false, worn ? headphones : null);
-  if (max && swatMs > 0 && swatMs < headphoneFlightMs) {
-    drawFallingHeadphones(ctx, max, head.transform, swatMs / headphoneFlightMs, 0.9 * lean);
+  if (overEar && swatMs > 0 && swatMs < headphoneFlightMs) {
+    drawFallingHeadphones(ctx, overEar, head.transform, swatMs / headphoneFlightMs, 0.9 * lean);
   }
   ctx.restore();
   drawStackPose(ctx, host, pose);
-  drawVisitor(ctx, host === '一二' ? '布布' : '一二', pose, max !== null);
+  drawVisitor(ctx, host === '一二' ? '布布' : '一二', pose, overEar !== null);
 }

@@ -279,8 +279,29 @@ function installPetMock(pack) {
       tick(6000);
       wearing('一二');
 
-      // Change models while wearing. Only the wired pair should draw white cord cores.
+      // A model change takes off the old pair first. Color changes keep the same pose.
       const originalStroke = ctx.stroke;
+      const chooseBear = variant => emit('pet-preferences', { ...prefs, accessories: {
+        'builtin:airpodsMax': { enabled: true, model: 'beihaiBear', variant: 'purple' },
+        'builtin:beihaiBear': { enabled: true, variant },
+      } });
+      const strokes = new Set();
+      ctx.stroke = function (...args) {
+        strokes.add(this.strokeStyle);
+        return originalStroke.apply(this, args);
+      };
+      chooseBear('bear-cat-black');
+      tick(1700);
+      check(label().includes('戴上耳机'), 'Beihai did not replace Max');
+      tick(1900);
+      wearing('一二');
+      check(strokes.has('#2df516'), 'Black cat lights missing');
+      strokes.clear();
+      chooseBear('bear-cat-pink');
+      wearing('一二');
+      check(strokes.has('#b75e7d') && strokes.has('#ffffff') && !strokes.has('#2df516'), 'Pink cat lights mismatch');
+
+      // Only EarPods should draw white cord cores.
       let cables = 0;
       let cableScale = 0;
       let cablePath;
@@ -307,7 +328,7 @@ function installPetMock(pack) {
         'builtin:airpodsMax': { enabled: true, model: 'earPods', variant: 'purple' },
       } });
       tick(2000);
-      check(label().includes('戴上耳机'), 'EarPods did not replace Max');
+      check(label().includes('戴上耳机'), 'EarPods did not replace Beihai');
       emit('pet-visible', false);
       emit('pet-visible', true);
       wearing('一二');
@@ -990,12 +1011,18 @@ async function runTests(port, baseUrl) {
       control('toggle').click();
       const initial = control('model').value;
       choose('variant', 'purple');
+      choose('model', 'beihaiBear');
+      const styles = Array.from(control('variant').options, option => option.textContent);
+      choose('variant', 'bear-cat-black');
       choose('model', 'earPods');
       const whiteOnly = control('model').value === 'earPods' && !control('variant');
+      choose('model', 'beihaiBear');
+      const bearColor = control('variant').value;
       choose('model', 'airpodsMax');
-      return [initial, whiteOnly, control('variant').value, control('variant').options.length];
+      return [initial, whiteOnly, control('variant').value, control('variant').options.length, bearColor, ...styles];
     `);
-    assert(headphones.join() === 'airpodsMax,true,purple,6', 'Built-in model/variant mismatch: ' + headphones);
+    assert(headphones.join() === 'airpodsMax,true,purple,6,bear-cat-black,黑色,粉色,萌猫版黑色,萌猫版粉色',
+      'Built-in model/variant mismatch: ' + headphones);
     results.push('desktop-settings-pack-ui');
   });
 

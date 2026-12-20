@@ -1,9 +1,13 @@
 import './settings.css';
 import {
+  BEIHAI_BEAR_COLORS,
+  BEIHAI_BEAR_MODEL_ID,
+  BEIHAI_COLOR_KEY,
   BUILTIN_AIRPODS_MAX_ID,
   EARPODS_MODEL_ID,
   accessoryStorageKey,
   builtinAccessoriesFor,
+  resolveBeihaiBearColor,
   type SavedAccessoryState,
 } from './accessories';
 import { BUILTIN_PACK_ID, legacyCharacterToRef, refToLegacyCharacter } from './characters/builtin/catalog';
@@ -188,27 +192,18 @@ function commitAccessoryChange(
   explicitVariant?: string,
 ): void {
   const key = accessoryStorageKey(activeSelection.packId, activeSelection.memberId, accessoryId);
-  const prev = savedAccessories[key];
-  const next: SavedAccessoryState = {
+  const update = {
     enabled,
-    ...(explicitModel !== undefined ? { model: explicitModel } : prev?.model ? { model: prev.model } : {}),
-    ...(explicitVariant !== undefined ? { variant: explicitVariant } : prev?.variant ? { variant: prev.variant } : {}),
+    ...(explicitModel !== undefined ? { model: explicitModel } : {}),
+    ...(explicitVariant !== undefined ? { variant: explicitVariant } : {}),
   };
-  savedAccessories = { ...savedAccessories, [key]: next };
+  savedAccessories = { ...savedAccessories, [key]: { ...savedAccessories[key], ...update } };
   if (activeSelection.packId === BUILTIN_PACK_ID && accessoryId === BUILTIN_AIRPODS_MAX_ID) {
     savedLegacyHeadphones = enabled;
   }
   renderAppearanceAccessories();
   saving = saving.then(async () => {
-    await savePreference({
-      kind: 'accessory',
-      value: {
-        accessoryId,
-        enabled,
-        ...(explicitModel !== undefined ? { model: explicitModel } : {}),
-        ...(explicitVariant !== undefined ? { variant: explicitVariant } : {}),
-      },
-    });
+    await savePreference({ kind: 'accessory', value: { accessoryId, ...update } });
   });
 }
 
@@ -222,14 +217,15 @@ function renderAppearanceAccessories(): void {
     const state = savedAccessoryStateFor(acc);
     const enabled = state.enabled === true;
     const models = acc.models ?? [];
-    const variants = acc.variants ?? [];
+    const resolvedModel = models.find((m) => m.id === state.model)?.id ?? acc.defaultModel ?? models[0]?.id;
+    const headphoneModel = activeSelection.packId === BUILTIN_PACK_ID && acc.id === BUILTIN_AIRPODS_MAX_ID
+      ? resolvedModel : undefined;
+    const bear = headphoneModel === BEIHAI_BEAR_MODEL_ID;
+    const variants = bear ? BEIHAI_BEAR_COLORS : headphoneModel === EARPODS_MODEL_ID ? [] : acc.variants ?? [];
+    const resolvedVariant = bear
+      ? resolveBeihaiBearColor(refToLegacyCharacter(activeSelection) ?? '一二', savedAccessories[BEIHAI_COLOR_KEY]?.variant)
+      : variants.find((v) => v.id === state.variant)?.id ?? acc.defaultVariant ?? variants[0]?.id;
     const hasSubOptions = models.length > 0 || variants.length > 0;
-    const resolvedModel = (state.model && models.some((m) => m.id === state.model) ? state.model : undefined)
-      ?? acc.defaultModel
-      ?? models[0]?.id;
-    const resolvedVariant = (state.variant && variants.some((v) => v.id === state.variant) ? state.variant : undefined)
-      ?? acc.defaultVariant
-      ?? variants[0]?.id;
 
     const block = document.createElement('div');
     block.className = 'accessory-block';
@@ -267,15 +263,13 @@ function renderAppearanceAccessories(): void {
           select.append(opt);
         }
         select.addEventListener('change', () => {
-          commitAccessoryChange(acc.id, true, select.value, undefined);
+          commitAccessoryChange(acc.id, true, select.value);
         });
         modelRow.append(select);
         sub.append(modelRow);
       }
 
-      const fixedWhite = activeSelection.packId === BUILTIN_PACK_ID
-        && acc.id === BUILTIN_AIRPODS_MAX_ID && resolvedModel === EARPODS_MODEL_ID;
-      if (variants.length > 0 && !fixedWhite) {
+      if (variants.length > 0) {
         const variantRow = document.createElement('label');
         variantRow.className = 'switch-row';
         variantRow.append(document.createTextNode('颜色'));
@@ -302,7 +296,7 @@ function renderAppearanceAccessories(): void {
           select.append(opt);
         }
         select.addEventListener('change', () => {
-          commitAccessoryChange(acc.id, true, undefined, select.value);
+          commitAccessoryChange(bear ? BEIHAI_BEAR_MODEL_ID : acc.id, true, undefined, select.value);
         });
         controlWrap.append(select);
         variantRow.append(controlWrap);

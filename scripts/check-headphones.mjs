@@ -27,6 +27,9 @@ const {
   EARPODS_PUT_ON_MS,
   EARPODS_TAKE_OFF_MS,
   EARPODS_MODEL_ID,
+  BEIHAI_BEAR_MODEL_ID,
+  BEIHAI_BEAR_COLORS,
+  resolveBeihaiBearColor,
   headphonePreference,
   HeadphoneController,
   actionRequiresHeadphonesOff,
@@ -221,7 +224,7 @@ for (const off of ['cheekRub', 'stretch', 'headStack', 'makeup', 'fishing', 'sle
   for (const character of ['一二', '布布']) {
     const [acc] = builtinAccessoriesFor(character);
     assert.equal(acc.defaultModel, BUILTIN_AIRPODS_MAX_ID);
-    assert.deepEqual(acc.models.map(m => m.id), [BUILTIN_AIRPODS_MAX_ID, EARPODS_MODEL_ID]);
+    assert.deepEqual(acc.models.map(m => m.id), [BUILTIN_AIRPODS_MAX_ID, EARPODS_MODEL_ID, BEIHAI_BEAR_MODEL_ID]);
   }
   const hp = new HeadphoneController();
   hp.initFromPreference(true, 0, false, 'orange', EARPODS_MODEL_ID);
@@ -270,6 +273,35 @@ for (const off of ['cheekRub', 'stretch', 'headStack', 'makeup', 'fishing', 'sle
   assert.equal(hp.advance(t + HEADPHONE_TAKE_OFF_MS).readyAction, null);
   assert.deepEqual(hp.advance(t + EARPODS_TAKE_OFF_MS).readyAction, { kind: 'exit' });
   assert.equal(hp.onBlockerFinished(t + EARPODS_TAKE_OFF_MS, false), false);
+}
+
+// All four Beihai styles share Max timing, with independent colors during model changes.
+{
+  assert.equal(resolveBeihaiBearColor('一二', 'purple'), 'bear-pink');
+  assert.equal(resolveBeihaiBearColor('布布', null), 'bear-black');
+  const prefs = { 'builtin:airpodsMax': { enabled: true, model: BEIHAI_BEAR_MODEL_ID, variant: 'purple' } };
+  assert.equal(headphonePreference(prefs).color, null);
+  for (const { id } of BEIHAI_BEAR_COLORS) {
+    prefs['builtin:beihaiBear'] = { enabled: true, variant: id };
+    const { enabled, model, color } = headphonePreference(prefs);
+    assert.deepEqual({ enabled, model, color }, { enabled: true, model: BEIHAI_BEAR_MODEL_ID, color: id });
+    const hp = new HeadphoneController();
+    hp.initFromPreference(enabled, 0, false, color, model);
+    hp.advance(HEADPHONE_PUT_ON_MS / 2);
+    assert.deepEqual(hp.frameState(), { kind: 'transition', progress: 0.5, reverse: false, model, color });
+    hp.advance(HEADPHONE_PUT_ON_MS);
+    assert.deepEqual(hp.frameState(), { kind: 'wearing', model, color });
+    hp.configuredModel = BUILTIN_AIRPODS_MAX_ID;
+    hp.configuredColor = 'purple';
+    hp.setDesired(true, HEADPHONE_PUT_ON_MS, false);
+    hp.advance(HEADPHONE_PUT_ON_MS + HEADPHONE_TAKE_OFF_MS / 2);
+    assert.deepEqual(hp.frameState(), { kind: 'transition', progress: 0.5, reverse: true, model, color });
+    const t = HEADPHONE_PUT_ON_MS + HEADPHONE_TAKE_OFF_MS;
+    hp.advance(t);
+    assert.equal(hp.onBlockerFinished(t, false), true);
+    hp.advance(t + HEADPHONE_PUT_ON_MS);
+    assert.deepEqual(hp.frameState(), { kind: 'wearing', color: 'purple' });
+  }
 }
 
 // 9. External vector character pack can register non-headphone accessories with color variants
@@ -333,4 +365,4 @@ for (const off of ['cheekRub', 'stretch', 'headStack', 'makeup', 'fishing', 'sle
   assert.equal(validateVectorPack(manifest, models).ok, true, 'Model palette supplies missing colors');
 }
 
-console.log('PASS headphones & plugin accessory architecture (6 Apple colors, defaults, state machine, external pack accessories)');
+console.log('PASS headphones & plugin accessories (6 Max colors, 4 Beihai styles, EarPods, transitions, external packs)');

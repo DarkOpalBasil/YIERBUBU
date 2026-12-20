@@ -1,6 +1,6 @@
-import { EARPODS_MODEL_ID, type WornHeadphones } from './accessories';
+import { EARPODS_MODEL_ID, isBeihaiBearColor, type WornHeadphones } from './accessories';
 import { drawWornEarPods, type EarCenters } from './earPods';
-import { drawAirPodsMaxCups, drawAirPodsMaxHeadband } from './airpodsMax';
+import { drawHeadphoneCups, drawHeadphoneBand } from './overEarHeadphones';
 import {
   beginKeyboard, drawKeyboard, finishKeyboard, keyboardCenterX, keyboardLeftAt, referenceKeyPoint,
   releaseKeyboardLayer, type Facing, type Hand, type KeyboardLayout, type KeyPlacement,
@@ -407,6 +407,7 @@ function drawHead(
   sweat: SweatMotion | null, bodyPaths: readonly Path2D[] | undefined, gather = 0, align = 0,
   deskIdle?: BearIdlePose | null, gazeOffset?: Point, typingTurn?: number,
   headphones: WornHeadphones = null,
+  sceneTransform?: DOMMatrix,
 ): HeadRenderResult {
   const rightReach = right?.reach ?? 0;
   const rightTurn = rightReach * (right?.headTurn ?? 0);
@@ -497,7 +498,7 @@ function drawHead(
     y: mix(40, mirrored ? 35 : swivelRightEar.y, gather) + 2 * align + (centered && !isBubu ? 1 : 0) - eatEarR,
   };
   const earPods = headphones === EARPODS_MODEL_ID ? { ears: { leftEar, rightEar }, turn: hpTurn } : undefined;
-  if (resolvedHpColor) drawAirPodsMaxHeadband(ctx, resolvedHpColor, 0, hpTurn);
+  if (resolvedHpColor) drawHeadphoneBand(ctx, resolvedHpColor, 0, hpTurn, sceneTransform);
   if (isBubu) {
     drawBubuEar(ctx, leftEar.x, turnedHead?.bubuEars?.leftTilt ?? -0.32 - eatEarTilt, leftEar.y);
     const rightTilt = turnedHead?.bubuEars?.rightTilt ?? (centered ? 0.32 : nearEarTilt) + eatEarTilt;
@@ -644,7 +645,7 @@ function drawHead(
     }
     ctx.restore();
   }
-  if (resolvedHpColor) drawAirPodsMaxCups(ctx, resolvedHpColor, 0, true, hpTurn);
+  if (resolvedHpColor) drawHeadphoneCups(ctx, resolvedHpColor, 0, true, hpTurn);
   if (sweat && sweat.opacity > 0) drawSweat(ctx, sweat);
   if (phone && phone.sweatOpacity > 0.01) drawPhoneSweat(ctx, phone.sweatBeat, phone.sweatOpacity);
   const shockAlpha = phone?.shockAlpha ?? sleep?.shockAlpha ?? 0;
@@ -1107,6 +1108,7 @@ export function drawBearScene(
   const seatedScale = chair && chair.bodyScale !== 1
     ? new DOMMatrix().translate(132, 190).scale(chair.bodyScale).translate(-132, -190)
     : identityScale;
+  const sceneTransform = isBeihaiBearColor(headphones) ? ctx.getTransform() : undefined;
   const tabletop = seatBlend > 0 ? ctx.getTransform().multiply(bearToScene) : null;
 
   const torsoDx = phone ? phone.hunch * 1.2 + phone.headExtraX * 0.25
@@ -1272,7 +1274,7 @@ export function drawBearScene(
   }
   // 肩膀探向前排时，头只跟进一部分，留出键帽上方的视线。
   const head = drawHead(ctx, left, right, bothExtended, neckLift + typingShiftY * 0.55, character, headFacing, rub, sweat, bodyPaths,
-    chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset, typingTurn, headphones);
+    chair?.swivel ?? 0, chair?.headAlign, deskIdle, gazeOffset, typingTurn, headphones, sceneTransform);
   ctx.restore();
   if (head.earPods) {
     drawWornEarPods(ctx, bodyInScene, head.transform, head.earPods.ears, head.earPods.turn);

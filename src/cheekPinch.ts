@@ -1,6 +1,6 @@
 import { EARPODS_MODEL_ID, type WornHeadphones } from './accessories';
 import { drawWornEarPods } from './earPods';
-import { drawAirPodsMaxCups, drawAirPodsMaxHeadband } from './airpodsMax';
+import { drawHeadphoneCups, drawHeadphoneBand } from './overEarHeadphones';
 import {
   bearToScene, colors, drawBearScene, drawSceneChair, drawWorkstation,
   ink, outlineWidth, smile, type Character, type HeadHitArea, type Workstation,
@@ -711,7 +711,7 @@ export function drawCheekPinchFrame(
   };
 
   const resolvedHpColor = headphones === EARPODS_MODEL_ID ? null : headphones;
-  if (resolvedHpColor) drawPinchHp(() => drawAirPodsMaxHeadband(ctx, resolvedHpColor));
+  if (resolvedHpColor) drawPinchHp(() => drawHeadphoneBand(ctx, resolvedHpColor, 0, 0, hitArea.transform));
   if (isBubu) {
     drawBubuLeftEar(ctx, leftEarPt.x, leftEarPt.y, leftEarTilt, leftEarScale);
   } else {
@@ -817,7 +817,7 @@ export function drawCheekPinchFrame(
 
   drawPinchMouth(ctx, character, warp, easeAmount, headRot, mouthPos);
 
-  if (resolvedHpColor) drawPinchHp(() => drawAirPodsMaxCups(ctx, resolvedHpColor));
+  if (resolvedHpColor) drawPinchHp(() => drawHeadphoneCups(ctx, resolvedHpColor));
   if (headphones === EARPODS_MODEL_ID) {
     ctx.restore();
     drawWornEarPods(ctx, bodyMatrix, headLocalMatrix, { leftEar: leftEarPt, rightEar: rightEarPt }, 0, lEyeWorld.x);
