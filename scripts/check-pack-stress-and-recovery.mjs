@@ -16,12 +16,12 @@
  *   node scripts/check-pack-stress-and-recovery.mjs [--browser <path>]
  */
 
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bundleBrowserCheck } from './bundle-browser-check.mjs';
 import { findBrowserBinary, launchChrome } from './headless-chrome.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -206,15 +206,7 @@ async function main() {
   const bundleJs = path.join(tmpDir, 'harness.js');
   fs.writeFileSync(entryTs, buildHarnessTs(), 'utf8');
 
-  const esbuildBin = path.join(REPO_ROOT, 'node_modules', '.bin', 'esbuild');
-  execFileSync(esbuildBin, [
-    entryTs,
-    '--bundle',
-    '--format=iife',
-    '--global-name=F2',
-    '--target=es2022',
-    `--outfile=${bundleJs}`,
-  ], { cwd: REPO_ROOT, stdio: 'pipe' });
+  bundleBrowserCheck(entryTs, bundleJs, 'F2', 'es2022');
 
   const sproutsPack = loadPackFixture('sprouts-full');
   const limitPack = {

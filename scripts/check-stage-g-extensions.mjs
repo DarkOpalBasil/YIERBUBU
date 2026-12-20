@@ -29,12 +29,12 @@
  *   node scripts/check-stage-g-extensions.mjs [--browser <path>]
  */
 
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bundleBrowserCheck } from './bundle-browser-check.mjs';
 import { findBrowserBinary, launchChrome } from './headless-chrome.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -343,11 +343,7 @@ async function main() {
   const entryTs = path.join(tmpDir, 'harness.ts');
   const bundleJs = path.join(tmpDir, 'harness.js');
   fs.writeFileSync(entryTs, buildHarnessTs(), 'utf8');
-  execFileSync(
-    path.join(REPO_ROOT, 'node_modules', '.bin', 'esbuild'),
-    [entryTs, '--bundle', '--format=iife', '--global-name=SG', '--target=es2022', `--outfile=${bundleJs}`],
-    { cwd: REPO_ROOT, stdio: 'pipe' },
-  );
+  bundleBrowserCheck(entryTs, bundleJs, 'SG', 'es2022');
 
   const stageGPack = buildStageGPack();
   const v1Packs = ['sprouts-full', 'sprouts-variant', 'zero-registration-omitted', 'zero-registration-empty', 'partial-members'].map(

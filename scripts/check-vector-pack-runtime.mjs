@@ -22,12 +22,12 @@
  *   node scripts/check-vector-pack-runtime.mjs [--browser <path>]
  */
 
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bundleBrowserCheck } from './bundle-browser-check.mjs';
 import { findBrowserBinary, launchChrome } from './headless-chrome.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -487,12 +487,7 @@ async function main() {
     const entry = path.join(workDir, 'c3-entry.ts');
     const bundle = path.join(workDir, 'c3-bundle.js');
     fs.writeFileSync(entry, buildHarnessTs(REPO_ROOT), 'utf8');
-    const esbuildBin = path.join(REPO_ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'esbuild.cmd' : 'esbuild');
-    execFileSync(
-      esbuildBin,
-      [entry, '--bundle', '--format=iife', '--global-name=c3', `--outfile=${bundle}`, '--log-level=warning'],
-      { cwd: REPO_ROOT, stdio: 'pipe' },
-    );
+    bundleBrowserCheck(entry, bundle, 'c3');
 
     const fixtures = {
       'sprouts-full': loadPackFixture('sprouts-full'),

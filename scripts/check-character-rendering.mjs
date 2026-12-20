@@ -18,6 +18,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bundleBrowserCheck } from './bundle-browser-check.mjs';
 import { findBrowserBinary, launchChrome } from './headless-chrome.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -135,24 +136,7 @@ function bundleSource(dir, globalName, outFile, includeRuntime = false) {
     : '';
   const entry = path.join(dir, 'harness-entry.ts');
   fs.writeFileSync(entry, HARNESS_ENTRY_TS + runtimeExports, 'utf8');
-  const esbuildBin = path.join(
-    REPO_ROOT,
-    'node_modules',
-    '.bin',
-    process.platform === 'win32' ? 'esbuild.cmd' : 'esbuild',
-  );
-  execFileSync(
-    esbuildBin,
-    [
-      entry,
-      '--bundle',
-      '--format=iife',
-      `--global-name=${globalName}`,
-      `--outfile=${outFile}`,
-      '--log-level=warning',
-    ],
-    { cwd: REPO_ROOT, stdio: 'pipe' },
-  );
+  bundleBrowserCheck(entry, outFile, globalName);
 }
 
 function buildRunnerScript(mode, viaRuntime = false) {

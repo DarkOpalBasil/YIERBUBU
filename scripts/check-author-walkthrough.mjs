@@ -23,6 +23,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bundleBrowserCheck } from './bundle-browser-check.mjs';
 import { findBrowserBinary, launchChrome } from './headless-chrome.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -81,11 +82,7 @@ export { CharacterRuntimeHost, createVectorPackRuntime, mouseHomeFor };
 `,
     'utf8',
   );
-  execFileSync(
-    path.join(REPO_ROOT, 'node_modules', '.bin', 'esbuild'),
-    [entryTs, '--bundle', '--format=iife', '--global-name=F3', '--target=es2022', `--outfile=${bundleJs}`],
-    { cwd: REPO_ROOT, stdio: 'pipe' },
-  );
+  bundleBrowserCheck(entryTs, bundleJs, 'F3', 'es2022');
 
   const server = http.createServer((req, res) => {
     if (req.url === '/bundle.js') {
