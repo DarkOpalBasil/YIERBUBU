@@ -496,13 +496,17 @@ pub struct Desktop {
 }
 
 // The saved position refers to the original 600 × 500 stage, below the
-// transparent space reserved for the headphones on Windows.
-const SCENE_TOP: f64 = if cfg!(windows) { 50.0 } else { 0.0 };
+// transparent space reserved for headphones and floating music notes.
+const SCENE_TOP: f64 = 50.0;
 const STAGE_HEIGHT: f64 = 500.0;
 
-#[cfg(not(target_os = "macos"))]
 fn top_pixels(height: i32) -> i32 {
     (f64::from(height) * SCENE_TOP / (STAGE_HEIGHT + SCENE_TOP)).round() as i32
+}
+
+#[cfg(target_os = "macos")]
+fn top_logical(height: f64) -> f64 {
+    height * SCENE_TOP / (STAGE_HEIGHT + SCENE_TOP)
 }
 
 impl Desktop {
@@ -602,7 +606,7 @@ pub struct AutostartState {
 pub struct PetSettings {
     app_version: String,
     scene_top: f64,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     music_available: bool,
     preferences: Preferences,
     character_selection: CharacterSelection,
@@ -651,7 +655,7 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
     PetSettings {
         app_version: app.package_info().version.to_string(),
         scene_top: SCENE_TOP,
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         music_available: crate::music::supported(),
         preferences,
         character_selection,
@@ -1676,11 +1680,12 @@ fn visible_on_screen(
         .scale
         .filter(|s| s.is_finite() && *s > 0.0)
         .unwrap_or(screen_scale);
-    let at = PhysicalPosition::new(saved.x, saved.y).to_logical::<f64>(scale);
+    let stage = PhysicalPosition::new(saved.x, saved.y).to_logical::<f64>(scale);
+    let at = tauri::LogicalPosition::new(stage.x, stage.y - top_logical(size.height));
     let origin = origin.to_logical::<f64>(screen_scale);
     let area = area.to_logical::<f64>(screen_scale);
     let width = (at.x + size.width).min(origin.x + area.width) - at.x.max(origin.x);
-    let height = (at.y + size.height).min(origin.y + area.height) - at.y.max(origin.y);
+    let height = (at.y + size.height).min(origin.y + area.height) - stage.y.max(origin.y);
     (width >= 50.0 && height >= 50.0).then_some(at)
 }
 
@@ -1724,10 +1729,11 @@ pub fn screens_changed(app: &AppHandle) -> tauri::Result<()> {
     // AppKit may have already moved the window. Only rescue an unreachable pet.
     let at = window.outer_position()?;
     let scale = window.scale_factor()?;
-    let size = window.outer_size()?.to_logical::<f64>(scale);
+    let outer = window.outer_size()?;
+    let size = outer.to_logical::<f64>(scale);
     let current = Position {
         x: at.x,
-        y: at.y,
+        y: at.y.saturating_add(top_pixels(outer.height as i32)),
         scale: Some(scale),
     };
     if reachable_macos_position(&window, current, size)?.is_none() {
@@ -1776,7 +1782,7 @@ fn reset_position(window: &WebviewWindow, size: LogicalSize<f64>) -> tauri::Resu
 }
 
 fn resize_window(window: &WebviewWindow, size: LogicalSize<f64>) -> tauri::Result<()> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let old_padding = top_pixels(window.inner_size()?.height as i32);
     #[cfg(target_os = "linux")]
     {
@@ -1799,9 +1805,11 @@ fn resize_window(window: &WebviewWindow, size: LogicalSize<f64>) -> tauri::Resul
     if let (Ok(Some(monitor)), Ok(position)) = (window.current_monitor(), window.outer_position()) {
         let area = monitor.work_area();
         let size = size.to_physical::<i32>(monitor.scale_factor());
-        #[cfg(windows)]
+        // AppKit's `-[NSWindow setContentSize:]` already anchors the bottom edge of
+        // the window; Windows and GTK anchor the top-left corner and shift by padding.
+        #[cfg(any(windows, target_os = "linux"))]
         let y = position.y.saturating_add(old_padding - top_pixels(size.height));
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         let y = position.y;
         let target = PhysicalPosition::new(
             position.x.clamp(
@@ -1836,7 +1844,6 @@ pub fn remember_position(app: &AppHandle, at: PhysicalPosition<i32>) {
     let Some(desktop) = app.try_state::<Desktop>() else {
         return;
     };
-    #[cfg(windows)]
     let Some(size) = app
         .get_webview_window("main")
         .and_then(|w| w.inner_size().ok())
@@ -1845,10 +1852,7 @@ pub fn remember_position(app: &AppHandle, at: PhysicalPosition<i32>) {
     };
     let position = Position {
         x: at.x,
-        #[cfg(windows)]
         y: at.y.saturating_add(top_pixels(size.height as i32)),
-        #[cfg(not(windows))]
-        y: at.y,
         #[cfg(target_os = "macos")]
         scale: app
             .get_webview_window("main")
@@ -3514,20 +3518,21 @@ mod tests {
         let visible = |saved, scale, x, y| {
             visible_on_screen(
                 saved,
-                LogicalSize::new(336.0, 280.0),
+                LogicalSize::new(336.0, 308.0),
                 scale,
                 PhysicalPosition::new(x, y),
                 tauri::PhysicalSize::new(1920, 1080),
             )
         };
-        // A 2x window on a display to the left moves to a 1x backing scale.
+        // A 2x window on a display to the left moves to a 1x backing scale,
+        // shifting its top upward by 28pt so the 336 × 280 stage stays at y = 180.
         let left = Position {
             x: -2000,
             y: 360,
             scale: Some(2.0),
         };
         let at = visible(left, 1.0, -1920, 0).unwrap();
-        assert_eq!((at.x, at.y), (-1000.0, 180.0));
+        assert_eq!((at.x, at.y), (-1000.0, 152.0));
         assert!(visible(left, 2.0, 0, 0).is_none());
         let right = Position {
             x: 1450,
@@ -3548,7 +3553,6 @@ mod tests {
         assert!(visible(Position { x: 1871, ..legacy }, 1.0, 0, 0).is_none());
     }
 
-    #[cfg(windows)]
     #[test]
     fn padded_window_preserves_stage_position_at_different_scales() {
         for (height, pad) in [(77, 7), (308, 28), (385, 35), (462, 42), (616, 56)] {

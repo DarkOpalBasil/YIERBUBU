@@ -57,9 +57,11 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGEvent", "CGEventTypes"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+futures-lite = "2"
 gtk = "0.18"
 webkit2gtk = "2.0.2"
 x11-dl = "2.21"
+zbus = "5"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

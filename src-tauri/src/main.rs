@@ -10,7 +10,7 @@ mod linux_presentation;
 mod dock_menu;
 #[cfg(windows)]
 mod game_mode;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod music;
 #[cfg(windows)]
 mod windows_autostart;
@@ -59,10 +59,10 @@ fn main() {
         tauri_plugin_autostart::MacosLauncher::LaunchAgent,
         None,
     ));
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    let builder = builder.manage(music::MusicMonitor::default());
     #[cfg(windows)]
-    let builder = builder
-        .manage(music::MusicMonitor::default())
-        .device_event_filter(tauri::DeviceEventFilter::Always);
+    let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
 
     let build = builder
         .setup(|app| {
@@ -101,7 +101,7 @@ fn main() {
             updater::ignore_current_update_version,
             #[cfg(target_os = "linux")]
             linux_presentation::present_pet_frame,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             music::set_music_monitor,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
@@ -195,7 +195,7 @@ fn main() {
             }
         }
         if matches!(event, tauri::RunEvent::Exit) {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             app.state::<music::MusicMonitor>().stop();
             #[cfg(windows)]
             desktop::shutdown_windows_topmost(app);

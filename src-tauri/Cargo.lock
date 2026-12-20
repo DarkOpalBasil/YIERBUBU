@@ -5415,6 +5415,7 @@ name = "yierbubu"
 version = "0.2.0"
 dependencies = [
  "cc",
+ "futures-lite",
  "gtk",
  "libc",
  "objc2-core-foundation",
@@ -5434,6 +5435,7 @@ dependencies = [
  "windows",
  "wry",
  "x11-dl",
+ "zbus",
  "zip",
 ]
 
