@@ -68,8 +68,8 @@ export function resolveBeihaiBearColor(character: LegacyCharacterName, color?: s
 const HEADPHONE_KEY = accessoryStorageKey('builtin', '', BUILTIN_AIRPODS_MAX_ID);
 export const BEIHAI_COLOR_KEY = accessoryStorageKey('builtin', '', BEIHAI_BEAR_MODEL_ID);
 const HEADPHONE_MODELS = Object.freeze([
-  Object.freeze({ id: BUILTIN_AIRPODS_MAX_ID, label: 'AirPods Max' }),
-  Object.freeze({ id: EARPODS_MODEL_ID, label: 'EarPods' }),
+  Object.freeze({ id: BUILTIN_AIRPODS_MAX_ID, label: 'BearPods Max' }),
+  Object.freeze({ id: EARPODS_MODEL_ID, label: 'BearPods' }),
   Object.freeze({ id: BEIHAI_BEAR_MODEL_ID, label: '北海巨熊' }),
 ]);
 

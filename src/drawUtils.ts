@@ -1,5 +1,7 @@
 // 场景、待机动作与出场动画共用的插值、缓动和绘图小工具。
 
+export const scene = { width: 600, height: 500 } as const;
+
 export const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
 export const mix = (from: number, to: number, weight: number) => from + (to - from) * weight;
 

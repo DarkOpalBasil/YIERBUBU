@@ -1,4 +1,4 @@
-import { fillRoundRect } from './drawUtils';
+import { fillRoundRect, scene } from './drawUtils';
 import { resolveDeviceTheme, type DeviceThemeInput } from './characters/deviceTheme';
 import type { DeviceThemePreset } from './characters/types';
 
@@ -724,6 +724,7 @@ interface KeyboardLayer {
   devicesFacePet: boolean;
   scaleX: number;
   scaleY: number;
+  offsetY: number;
 }
 
 let keyboardLayer: KeyboardLayer | undefined;
@@ -857,7 +858,7 @@ export function beginKeyboard(
   let behind = false;
   for (const patch of layer.dirty) {
     const right = (patch.right + layer.originX) / layer.scaleX;
-    const top = (patch.top + layer.originY - 2) / layer.scaleY;
+    const top = (patch.top + layer.originY - layer.offsetY - 2) / layer.scaleY;
     if (top < backgroundBottom(right)) {
       behind = true;
       break;
@@ -951,7 +952,7 @@ function compositeKeys(ctx: CanvasRenderingContext2D, layer: KeyboardLayer, dept
     if (scratch.canvas.height !== layer.height) scratch.canvas.height = layer.height;
     scratch.resetTransform();
     if (!layer.opaque) scratch.clearRect(0, originY, layer.width, bitmap.height);
-    scratch.scale(layer.scaleX, layer.scaleY);
+    scratch.setTransform(layer.scaleX, 0, 0, layer.scaleY, 0, layer.offsetY);
     drawKeys(scratch, depths, layer.theme, layer.devicesFacePet, layer.layout, layer.marked, layer.opaque);
     layer.scratchContent = 'patches';
   }
@@ -986,11 +987,14 @@ function getKeyboardLayer(
   const transform = ctx.getTransform();
   const { width, height } = ctx.canvas;
   if (transform.a <= 0 || transform.d <= 0 || transform.b || transform.c ||
-      transform.e || transform.f || !width || !height) return;
+      transform.e || transform.f < 0 || !width || !height) return;
+  // Only the permanent top padding keeps the stage bottom anchored. A moving
+  // scene (e.g. the rest reminder) needs its original vector drawing path.
+  if (transform.f && Math.abs(transform.f + transform.d * scene.height - height) > .01) return;
   let cached = keyboardLayer;
   if (!cached || cached.theme !== theme || cached.layout !== layout ||
       cached.devicesFacePet !== devicesFacePet || cached.scaleX !== transform.a || cached.scaleY !== transform.d ||
-      cached.width !== width || cached.height !== height) {
+      cached.offsetY !== transform.f || cached.width !== width || cached.height !== height) {
     releaseKeyboardLayer();
     // Crop in device pixels to retain the exact subpixel placement of text and strokes.
     const { projection, deckWidth, deckHeight } = layoutFor(layout);
@@ -1022,7 +1026,7 @@ function getKeyboardLayer(
     }
     source.restore();
     cached = {
-      bitmap, theme, layout, devicesFacePet, scaleX: transform.a, scaleY: transform.d,
+      bitmap, theme, layout, devicesFacePet, scaleX: transform.a, scaleY: transform.d, offsetY: transform.f,
       scratch, width, height, originX, originY, bounds, starts, neighbours,
       marked: new Uint8Array(bounds.length), dirty: [], opaque: false, scratchContent: null,
       region: { left: 0, top: 0, right: 0, bottom: 0 }, packedWidth: 0, packedHeight: 0,

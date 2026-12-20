@@ -55,6 +55,7 @@ import {
 } from './restReminder';
 import { headphonePreference, type SavedAccessoryState } from './accessories';
 import { actionRequiresHeadphonesOff, HeadphoneController } from './headphoneState';
+import { MusicMotion, musicPose } from './musicMotion';
 
 // 按键进度从 0 到 1。重敲时只需抬到接触点上方，不必整只爪子收回。
 const contactProgress = 0.75;
@@ -291,6 +292,8 @@ async function startBearScene(
 ): Promise<void> {
   const header = characters.closest('header')!;
   const stage = canvas.closest<HTMLDivElement>('.scene-stage')!;
+  let sceneTop = 0;
+  const sceneToCanvas = new DOMMatrix();
   const projectionControl = document.querySelector<HTMLInputElement>('#pet-key-projection')!;
   const layoutControl = document.querySelector<HTMLSelectElement>('#pet-keyboard-layout');
   const projectionLayer = document.querySelector<HTMLDivElement>('#key-projections')!;
@@ -313,6 +316,13 @@ async function startBearScene(
   let exitStartedAt: number | null = null;
   let pendingExit = false;
   const headphones = new HeadphoneController();
+  const music = new MusicMotion();
+  let musicAvailable = false;
+  let monitoring = false;
+  let musicGeneration = 0;
+  let playbackTimer: number | undefined;
+  let musicTimer: number | undefined;
+
   function idleEnterDuration(kind: IdleKind, character: Character): number {
     if (kind === 'headStack') {
       // 只在耳塞落下的几百毫秒内继续逐帧绘制，之后仍按原动作节拍刷新。
@@ -455,6 +465,28 @@ async function startBearScene(
         cadence.reset();
       }).catch(console.error);
       const settings = await core.invoke<PetSettings>('get_pet_settings');
+      sceneTop = settings.sceneTop ?? 0;
+      if (sceneTop) {
+        // Keep the controls and pointer coordinates on the original stage.
+        // Only the canvas extends upward into the extra window space.
+        stage.classList.add('padded');
+        stage.style.setProperty('--scene-ratio', String(1 + sceneTop / scene.height));
+      }
+      if (settings.musicAvailable && petWindow) {
+        await petWindow.listen<[number, boolean]>('pet-music', ({ payload }) => {
+          const [generation, playing] = payload;
+          if (!monitoring || generation !== musicGeneration) return;
+          // Resume a fading sway immediately, keeping its phase across track changes.
+          window.clearTimeout(playbackTimer);
+          if (playing === music.active) return;
+          const delay = music.transitionDelay(playing, performance.now());
+          playbackTimer = window.setTimeout(() => {
+            music.setActive(playing, performance.now());
+            updateSceneLabel();
+            if (!activeIdle && !idleExit) render();
+          }, delay);
+        }).then(() => { musicAvailable = true; }).catch(console.error);
+      }
       adaptive = settings.lowPowerMode !== undefined;
       if (!powerEvent) lowPowerMode = settings.lowPowerMode ?? false;
       inputEnabled = settings.inputEnabled;
@@ -992,15 +1024,39 @@ async function startBearScene(
     armIdleTimer(now, Math.min(wait, deepSleepRemaining));
   }
 
+  function syncMusicMonitor(): void {
+    if (!musicAvailable || !tauri) return;
+    const enabled = headphones.phase === 'wearing' && headphones.desired
+      && !isHidden() && !activeVectorRuntime && !pendingExit && exitStartedAt === null;
+    if (monitoring === enabled) return;
+    monitoring = enabled;
+    const generation = ++musicGeneration;
+    if (!enabled) {
+      window.clearTimeout(playbackTimer);
+      window.clearTimeout(musicTimer);
+      music.reset();
+      updateSceneLabel();
+    }
+    void tauri.core.invoke('set_music_monitor', { enabled, generation }).catch(error => {
+      if (generation === musicGeneration) monitoring = false;
+      console.error(error);
+    });
+  }
+
   function render(): void {
     // Settings and resize events can still arrive after the caches are released.
     if (isHidden() && exitStartedAt === null && !pendingExit) return;
+    if (musicTimer !== undefined) {
+      window.clearTimeout(musicTimer);
+      musicTimer = undefined;
+    }
     drawFrame();
+    syncMusicMonitor();
     syncPassThroughHover();
     if (frameBuffer) {
       if (canvasProjections.length) {
         ctx.save();
-        ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
+        ctx.setTransform(sceneToCanvas);
         drawCanvasKeyProjections(ctx, canvasProjections, performance.now());
         ctx.restore();
       }
@@ -1048,12 +1104,16 @@ async function startBearScene(
     }
   }
 
+  function clearScene(): void {
+    ctx.setTransform(sceneToCanvas);
+    ctx.clearRect(0, -sceneTop, scene.width, scene.height + sceneTop);
+  }
+
   function drawFrame(): void {
     const now = performance.now();
     holdUntil = 0;
     if (frameBuffer) ctx.reset?.();
-    ctx.setTransform(canvas.width / scene.width, 0, 0, canvas.height / scene.height, 0, 0);
-    ctx.clearRect(0, 0, scene.width, scene.height);
+    clearScene();
 
     const memberAccessories = (memberId: string): Readonly<Record<string, SavedAccessoryState>> | null => {
       if (!activeVectorRuntime) return null;
@@ -1250,7 +1310,20 @@ async function startBearScene(
       return;
     }
     if (!fishing || amount === 0) {
-      hitRegions = runtimeHost.draw(ctx, buildFrame({ sweat: sweatMotion, deskIdle, cleanFrame: true }));
+      // Music never counts as input or extends a typing/idle deadline. Active
+      // interactions already redraw at their own cadence and supersede this timer.
+      const canSway = monitoring && headphones.phase === 'wearing'
+        && !deskIdle && !activeIdle && !idleExit && !headRub.amount && !pendingSleep;
+      const strength = canSway ? music.amount(now) : 0;
+      const pose = strength > 0 ? musicPose(character, music.seconds(now), strength, typingReady,
+        mouseSwing, sweatMotion?.opacity ?? 0) : undefined;
+      if (canSway && (music.active || pose)) {
+        musicTimer = window.setTimeout(() => {
+          musicTimer = undefined;
+          if (frameId === null) render();
+        }, 1000 / (lowPowerMode ? 15 : 30));
+      }
+      hitRegions = runtimeHost.draw(ctx, buildFrame({ sweat: sweatMotion, deskIdle, cleanFrame: true, music: pose }));
       drawMouseClickEffects(ctx, mouseClickEffects, pinkMouse, now, scene.width);
       return;
     }
@@ -1279,6 +1352,7 @@ async function startBearScene(
       : headphones.phase === 'puttingOn' ? `${character}正在戴上耳机`
       : headphones.phase === 'takingOff' ? `${character}正在摘下耳机`
       : cheekPinchGesture ? `${character}正在被捏脸`
+      : activeIdle === null && music.active && headphones.phase === 'wearing' ? `${character}正在听歌`
       : activeIdle === null
         ? (headphones.isVisiblyWorn() ? `${character}戴着耳机坐在键盘和鼠标前` : `${character}坐在键盘和鼠标前`)
         : `${character}${idleDescriptions[activeIdle.kind]}`;
@@ -1474,7 +1548,8 @@ async function startBearScene(
         shortIdleAttemptedForAt = lastActivityAt;
         shortIdleDelayMs = randomShortIdleDelay();
         if (actionRegistry.hasRandomActions() && Math.random() < shortIdleTriggerChance) {
-          const picked = actionRegistry.pickWeightedRandomAction(Math.random, (entry) => isShortIdle(entry.action.id));
+          const picked = actionRegistry.pickWeightedRandomAction(Math.random, (entry) =>
+            isShortIdle(entry.action.id) && !(music.active && entry.action.id === 'whistle'));
           if (picked && isShortIdle(picked.action.id)) {
             requestStartIdle(picked.action.id, now, false);
           } else {
@@ -1593,10 +1668,13 @@ async function startBearScene(
     }
     const box = canvas.getBoundingClientRect();
     mouseScaleX = scene.width / Math.max(1, canvas.clientWidth) * 0.18;
-    mouseScaleY = scene.height / Math.max(1, canvas.clientHeight) * 0.18;
+    mouseScaleY = scene.height / Math.max(1, stage.clientHeight) * 0.18;
     const scale = Math.min(window.devicePixelRatio || 1, 2);
     const width = Math.max(1, Math.round(box.width * scale));
     const height = Math.max(1, Math.round(box.height * scale));
+    sceneToCanvas.a = width / scene.width;
+    sceneToCanvas.d = height / (scene.height + sceneTop);
+    sceneToCanvas.f = sceneTop * sceneToCanvas.d;
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
     if (frameBuffer) {
@@ -2091,12 +2169,12 @@ async function startBearScene(
       if (!canvas.hasPointerCapture(event.pointerId)) canvas.setPointerCapture(event.pointerId);
       // Multiple pointer samples can arrive between two animation frames.
       // Keep the last coordinates without retaining the DOM event or its target.
-      // The desktop canvas fills its window until resizeCanvas invalidates it.
+      // The original stage stays fixed until resizeCanvas invalidates it.
       // A browser preview may have scrolled between animation frames.
       const sample = gesture.sample ??= {
-        clientX: event.clientX, clientY: event.clientY, bounds: canvas.getBoundingClientRect(), pending: true,
+        clientX: event.clientX, clientY: event.clientY, bounds: stage.getBoundingClientRect(), pending: true,
       };
-      if (!sample.pending && !petWindow) sample.bounds = canvas.getBoundingClientRect();
+      if (!sample.pending && !petWindow) sample.bounds = stage.getBoundingClientRect();
       sample.clientX = event.clientX;
       sample.clientY = event.clientY;
       sample.pending = true;
@@ -2141,10 +2219,7 @@ async function startBearScene(
     if (!petWindow && event.target === canvas) {
       const hovered = scenePoint(event);
       const canHover = activeVectorRuntime
-        ? actionRegistry.hasAnyPointerGesture() && Boolean(findHitRegionAt(ctx, hitRegions, {
-            x: hovered.x * canvas.width / scene.width,
-            y: hovered.y * canvas.height / scene.height,
-          }))
+        ? actionRegistry.hasAnyPointerGesture() && Boolean(findHitRegionAt(ctx, hitRegions, sceneToCanvas.transformPoint(hovered)))
         : actionRegistry.hasAnyPointerGesture() && (
             (Boolean(actionRegistry.matchPointerGesture('head', 'drag')) && isOnHead(hovered))
             || (Boolean(actionRegistry.matchPointerGesture('cheek', 'drag')) && isOnCheek(hovered))
@@ -2167,7 +2242,7 @@ async function startBearScene(
   });
 
   function scenePoint(
-    { clientX, clientY }: Pick<PointerEvent, 'clientX' | 'clientY'>, box = canvas.getBoundingClientRect(),
+    { clientX, clientY }: Pick<PointerEvent, 'clientX' | 'clientY'>, box = stage.getBoundingClientRect(),
   ): MousePosition {
     return {
       x: (clientX - box.left) * scene.width / box.width,
@@ -2194,10 +2269,7 @@ async function startBearScene(
 
   function hitTestRegion(regionId: string, point: MousePosition): boolean {
     if (!hitRegions.length) return false;
-    return hitTestRegionById(ctx, hitRegions, regionId, {
-      x: point.x * canvas.width / scene.width,
-      y: point.y * canvas.height / scene.height,
-    });
+    return hitTestRegionById(ctx, hitRegions, regionId, sceneToCanvas.transformPoint(point));
   }
 
   function isOnHead(point: MousePosition): boolean {
@@ -2309,10 +2381,7 @@ async function startBearScene(
       ? undefined : keyAtPoint(point.x, point.y, workstation.devicesFacePet, workstation.keyboardLayout);
     if (!key) {
       if (activeVectorRuntime && event.isPrimary && event.pointerType === 'mouse' && actionRegistry.hasAnyPointerGesture()) {
-        const hit = findHitRegionAt(ctx, hitRegions, {
-          x: point.x * canvas.width / scene.width,
-          y: point.y * canvas.height / scene.height,
-        });
+        const hit = findHitRegionAt(ctx, hitRegions, sceneToCanvas.transformPoint(point));
         if (hit && actionRegistry.hasPointerArea(hit.id)) {
           cadence.input();
           canvas.setPointerCapture(event.pointerId);
@@ -2645,6 +2714,7 @@ async function startBearScene(
       const exitPlan = actionRegistry.planExit();
       exitDuration = exitPlan.durationMs;
       pendingExit = true;
+      syncMusicMonitor();
       vectorHandoff = null;
       activeVectorRuntime?.controller.reset();
       endEntrance(now);
@@ -2668,7 +2738,7 @@ async function startBearScene(
         headphones.resetToOff(true);
         exitStartedAt = now;
         cancelMotion();
-        ctx.clearRect(0, 0, scene.width, scene.height);
+        clearScene();
         runtimeHost.releaseLayers(false);
         return;
       }
@@ -2688,6 +2758,7 @@ async function startBearScene(
     window.clearTimeout(hiddenLayerTimer);
     hiddenLayerTimer = undefined;
     if (isHidden()) {
+      syncMusicMonitor();
       if (pendingExit || exitStartedAt !== null) return;
       cancelMotion();
       if (activeVectorRuntime && !activeVectorRuntime.controller.isTimelineLocked) activeVectorRuntime.controller.reset();

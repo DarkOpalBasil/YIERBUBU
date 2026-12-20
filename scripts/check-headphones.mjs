@@ -8,6 +8,7 @@ const built = await esbuild.build({
   stdin: {
     contents: `
       export * from './src/headphoneState.ts';
+      export { MusicMotion, musicPose } from './src/musicMotion.ts';
       export * from './src/accessories.ts';
       export { validateVectorPack } from './src/characters/vector/schema.ts';
     `,
@@ -32,6 +33,8 @@ const {
   resolveBeihaiBearColor,
   headphonePreference,
   HeadphoneController,
+  MusicMotion,
+  musicPose,
   actionRequiresHeadphonesOff,
   AIRPODS_MAX_COLORS,
   BUILTIN_AIRPODS_MAX_ID,
@@ -365,4 +368,55 @@ for (const off of ['cheekRub', 'stretch', 'headStack', 'makeup', 'fishing', 'sle
   assert.equal(validateVectorPack(manifest, models).ok, true, 'Model palette supplies missing colors');
 }
 
-console.log('PASS headphones & plugin accessories (6 Max colors, 4 Beihai styles, EarPods, transitions, external packs)');
+// Music uses a continuous phase, including a pause that is reversed mid-fade.
+{
+  const motion = new MusicMotion();
+  assert.equal(motion.amount(500), 0);
+  assert.equal(motion.transitionDelay(true, 500), 800);
+  motion.setActive(true, 500);
+  assert.equal(motion.amount(800), 0.5);
+  assert.equal(motion.amount(1100), 1);
+  motion.setActive(false, 1500);
+  assert.equal(motion.transitionDelay(false, 1500), 200);
+  assert.equal(motion.transitionDelay(true, 1640), 0);
+  assert.equal(motion.amount(1640), 0.5);
+  motion.setActive(true, 1640);
+  assert.equal(motion.amount(1640), 0.5);
+  assert.equal(motion.seconds(1640), 1.14);
+  motion.setActive(false, 3000);
+  assert.equal(motion.amount(3280), 0);
+  motion.setActive(true, 4000);
+  assert.equal(motion.seconds(4000), 0);
+  motion.reset();
+  assert.equal(motion.active, false);
+  assert.equal(motion.amount(4600), 0);
+  assert.equal(motion.transitionDelay(true, 4600), 800);
+
+  // Keep the same seat height through every beat, including fades and typing.
+  for (let i = 0; i < 432; i++) {
+    for (const inputs of [[1, 0, 0, 0], [1, 1, 0, 0], [.5, .3, .4, .2]]) {
+      const yier = musicPose('一二', i / 30, ...inputs);
+      const bubu = musicPose('布布', i / 30, ...inputs);
+      assert.equal(yier.y, bubu.y);
+      assert.ok(Math.abs(yier.y) < 7);
+    }
+  }
+
+  for (const member of ['一二', '布布']) {
+    const pose = (time, typing = 0, mouse = 0, rapid = 0) =>
+      musicPose(member, time, 1, typing, mouse, rapid);
+    const base = Math.abs(pose(.3).tilt);
+    assert.ok(base > 1);
+    assert.ok(Math.abs(pose(.3, 0, 1).tilt) < base);
+    assert.ok(Math.abs(pose(.3, 1).tilt) < Math.abs(pose(.3, 0, 1).tilt));
+    assert.ok(Math.abs(pose(.3, 1, 0, 1).tilt) < Math.abs(pose(.3, 1).tilt));
+    assert.equal(pose(3.8).lid, 1);
+    assert.equal(pose(3.8, 1).lid, 0);
+    assert.equal(musicPose(member, 1, 1, 0, 0, 0).notesAt, 1);
+    for (const key of ['tilt', 'bob', 'x', 'y', 'lean', 'lid']) {
+      assert.ok(Math.abs(pose(14.39999)[key] - pose(14.40001)[key]) < .01, key);
+    }
+  }
+}
+
+console.log('PASS headphones, music motion & plugin accessories (6 Max colors, 4 Beihai styles, EarPods, transitions, external packs)');

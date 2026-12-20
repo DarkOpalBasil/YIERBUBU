@@ -250,6 +250,7 @@ export interface MemberFrame {
   readonly transition?: MemberTransitionFrame | null;
   readonly activeAction?: ActiveActionFrame | null;
   readonly headphones?: FrameHeadphonesState | null;
+  readonly music?: import('../musicMotion').MusicPose;
   /** During a handoff the primary member is the outgoing character. */
   readonly accessories?: Readonly<Record<string, FrameAccessorySelection>> | null;
   readonly partnerAccessories?: Readonly<Record<string, FrameAccessorySelection>> | null;

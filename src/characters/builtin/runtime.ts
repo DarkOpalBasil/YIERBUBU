@@ -162,7 +162,7 @@ export function createBuiltinPackRuntime(): PackRuntime {
     const area = drawBearScene(
       ctx, leftPaw, rightPaw, workstation, character, frame.facing, frame.headRub, frame.sweat,
       undefined, 1, deskIdle, false, deskIdle ? undefined : frame.gazeOffset, frame.typingOffset,
-      frame.cleanFrame ?? true, worn,
+      frame.cleanFrame ?? true, worn, worn ? frame.music : undefined,
     );
     return headHitAreaToRegions(area);
   }

@@ -11,6 +11,8 @@ mod dock_menu;
 #[cfg(windows)]
 mod game_mode;
 #[cfg(windows)]
+mod music;
+#[cfg(windows)]
 mod windows_autostart;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod pet_input;
@@ -58,7 +60,9 @@ fn main() {
         None,
     ));
     #[cfg(windows)]
-    let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
+    let builder = builder
+        .manage(music::MusicMonitor::default())
+        .device_event_filter(tauri::DeviceEventFilter::Always);
 
     let build = builder
         .setup(|app| {
@@ -97,6 +101,8 @@ fn main() {
             updater::ignore_current_update_version,
             #[cfg(target_os = "linux")]
             linux_presentation::present_pet_frame,
+            #[cfg(windows)]
+            music::set_music_monitor,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
             #[cfg(any(windows, target_os = "macos"))]
@@ -189,6 +195,8 @@ fn main() {
             }
         }
         if matches!(event, tauri::RunEvent::Exit) {
+            #[cfg(windows)]
+            app.state::<music::MusicMonitor>().stop();
             #[cfg(windows)]
             desktop::shutdown_windows_topmost(app);
             #[cfg(windows)]

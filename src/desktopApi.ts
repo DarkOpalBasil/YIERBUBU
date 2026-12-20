@@ -99,6 +99,8 @@ export interface ValidatedPackPayload extends VectorPackData {
 
 export interface PetSettings {
   appVersion: string;
+  sceneTop?: number;
+  musicAvailable?: boolean;
   preferences: PetPreferences;
   characterSelection?: CharacterSelection;
   selectionVersion?: number;

@@ -495,12 +495,22 @@ pub struct Desktop {
     pending_topmost_recheck: Mutex<Option<JoinHandle<()>>>,
 }
 
+// The saved position refers to the original 600 × 500 stage, below the
+// transparent space reserved for the headphones on Windows.
+const SCENE_TOP: f64 = if cfg!(windows) { 50.0 } else { 0.0 };
+const STAGE_HEIGHT: f64 = 500.0;
+
+#[cfg(not(target_os = "macos"))]
+fn top_pixels(height: i32) -> i32 {
+    (f64::from(height) * SCENE_TOP / (STAGE_HEIGHT + SCENE_TOP)).round() as i32
+}
+
 impl Desktop {
     fn size(&self, scale: u16) -> LogicalSize<f64> {
         let factor = f64::from(scale) / 100.0;
         LogicalSize::new(
             self.base_size.width * factor,
-            self.base_size.height * factor,
+            self.base_size.height * factor * (1.0 + SCENE_TOP / STAGE_HEIGHT),
         )
     }
 
@@ -591,6 +601,9 @@ pub struct AutostartState {
 #[serde(rename_all = "camelCase")]
 pub struct PetSettings {
     app_version: String,
+    scene_top: f64,
+    #[cfg(windows)]
+    music_available: bool,
     preferences: Preferences,
     character_selection: CharacterSelection,
     selection_version: u64,
@@ -637,6 +650,9 @@ pub fn get_pet_settings(app: AppHandle, desktop: State<'_, Desktop>) -> PetSetti
     let selection_fallback_reason = desktop.selection_fallback_reason.lock().unwrap().clone();
     PetSettings {
         app_version: app.package_info().version.to_string(),
+        scene_top: SCENE_TOP,
+        #[cfg(windows)]
+        music_available: crate::music::supported(),
         preferences,
         character_selection,
         selection_version,
@@ -1571,10 +1587,8 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     let result = restore_macos_position(&window, position, size);
     #[cfg(not(target_os = "macos"))]
-    let result = match position {
-        Some(position) if position_is_reachable(&window, position, size) => {
-            window.set_position(PhysicalPosition::new(position.x, position.y))
-        }
+    let result = match position.and_then(|p| reachable_position(&window, p, size)) {
+        Some(at) => window.set_position(at),
         _ => reset_position(&window, size),
     };
     if let Err(error) = result {
@@ -1724,28 +1738,27 @@ pub fn screens_changed(app: &AppHandle) -> tauri::Result<()> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn position_is_reachable(
+fn reachable_position(
     window: &WebviewWindow,
     position: Position,
     size: LogicalSize<f64>,
-) -> bool {
-    window.available_monitors().is_ok_and(|monitors| {
-        monitors.iter().any(|monitor| {
-            let area = monitor.work_area();
-            let size = size.to_physical::<i32>(monitor.scale_factor());
-            let margin = (50.0 * monitor.scale_factor()).round() as i32;
-            let visible_width = position
-                .x
-                .saturating_add(size.width)
-                .min(area.position.x + area.size.width as i32)
-                .saturating_sub(position.x.max(area.position.x));
-            let visible_height = position
-                .y
-                .saturating_add(size.height)
-                .min(area.position.y + area.size.height as i32)
-                .saturating_sub(position.y.max(area.position.y));
-            visible_width >= margin && visible_height >= margin
-        })
+) -> Option<PhysicalPosition<i32>> {
+    window.available_monitors().ok()?.iter().find_map(|monitor| {
+        let area = monitor.work_area();
+        let size = size.to_physical::<i32>(monitor.scale_factor());
+        let y = position.y.saturating_sub(top_pixels(size.height));
+        let margin = (50.0 * monitor.scale_factor()).round() as i32;
+        let visible_width = position
+            .x
+            .saturating_add(size.width)
+            .min(area.position.x + area.size.width as i32)
+            .saturating_sub(position.x.max(area.position.x));
+        let visible_height = y
+            .saturating_add(size.height)
+            .min(area.position.y + area.size.height as i32)
+            .saturating_sub(position.y.max(area.position.y));
+        (visible_width >= margin && visible_height >= margin)
+            .then_some(PhysicalPosition::new(position.x, y))
     })
 }
 
@@ -1763,6 +1776,8 @@ fn reset_position(window: &WebviewWindow, size: LogicalSize<f64>) -> tauri::Resu
 }
 
 fn resize_window(window: &WebviewWindow, size: LogicalSize<f64>) -> tauri::Result<()> {
+    #[cfg(windows)]
+    let old_padding = top_pixels(window.inner_size()?.height as i32);
     #[cfg(target_os = "linux")]
     {
         use gtk::prelude::GtkWindowExt;
@@ -1784,12 +1799,16 @@ fn resize_window(window: &WebviewWindow, size: LogicalSize<f64>) -> tauri::Resul
     if let (Ok(Some(monitor)), Ok(position)) = (window.current_monitor(), window.outer_position()) {
         let area = monitor.work_area();
         let size = size.to_physical::<i32>(monitor.scale_factor());
+        #[cfg(windows)]
+        let y = position.y.saturating_add(old_padding - top_pixels(size.height));
+        #[cfg(not(windows))]
+        let y = position.y;
         let target = PhysicalPosition::new(
             position.x.clamp(
                 area.position.x,
                 area.position.x + (area.size.width as i32 - size.width).max(0),
             ),
-            position.y.clamp(
+            y.clamp(
                 area.position.y,
                 area.position.y + (area.size.height as i32 - size.height).max(0),
             ),
@@ -1817,8 +1836,18 @@ pub fn remember_position(app: &AppHandle, at: PhysicalPosition<i32>) {
     let Some(desktop) = app.try_state::<Desktop>() else {
         return;
     };
+    #[cfg(windows)]
+    let Some(size) = app
+        .get_webview_window("main")
+        .and_then(|w| w.inner_size().ok())
+    else {
+        return;
+    };
     let position = Position {
         x: at.x,
+        #[cfg(windows)]
+        y: at.y.saturating_add(top_pixels(size.height as i32)),
+        #[cfg(not(windows))]
         y: at.y,
         #[cfg(target_os = "macos")]
         scale: app
@@ -3517,6 +3546,29 @@ mod tests {
         assert_eq!(visible(legacy, 2.0, 0, 0).unwrap().x, 100.0);
         assert!(visible(Position { x: 1870, ..legacy }, 1.0, 0, 0).is_some());
         assert!(visible(Position { x: 1871, ..legacy }, 1.0, 0, 0).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn padded_window_preserves_stage_position_at_different_scales() {
+        for (height, pad) in [(77, 7), (308, 28), (385, 35), (462, 42), (616, 56)] {
+            assert_eq!(top_pixels(height), pad);
+            let saved_y = -170;
+            let window_y = saved_y - top_pixels(height);
+            assert_eq!(window_y + height, saved_y + height - pad);
+        }
+    }
+
+    #[test]
+    fn ignores_retired_music_switches_without_losing_headphones() {
+        let prefs: Preferences = serde_json::from_str(
+            r#"{"musicMotion":false,"musicNotes":false,"accessories":{"builtin:airpodsMax":{"enabled":true,"model":"earPods"}}}"#,
+        )
+        .unwrap();
+        let saved = serde_json::to_value(prefs).unwrap();
+        assert_eq!(saved["accessories"]["builtin:airpodsMax"]["model"], "earPods");
+        assert_eq!(saved["accessories"]["builtin:airpodsMax"]["enabled"], true);
+        assert!(saved.get("musicMotion").is_none() && saved.get("musicNotes").is_none());
     }
 
     #[test]

@@ -167,12 +167,14 @@ function installPetMock(pack) {
   const selection = memberId => ({ packId, memberId });
   const emit = (name, payload) => handlers[name]({ payload });
   const confirmations = [];
+  const monitors = [];
   window.__TAURI__ = {
     window: { getCurrentWindow: () => ({ listen: async (key, handler) => { handlers[key] = handler; } }) },
     core: { async invoke(command, args) {
+      if (command === 'set_music_monitor') monitors.push(args);
       if (command === 'get_pet_settings') {
         await startup;
-        return { preferences: prefs, inputEnabled: true, characterSelection: selection(pack ? 'leaf' : 'yier'), selectionVersion: version };
+        return { preferences: prefs, sceneTop: 50, musicAvailable: true, inputEnabled: true, characterSelection: selection(pack ? 'leaf' : 'yier'), selectionVersion: version };
       }
       if (command === 'load_character_pack') return pack;
       if (command === 'set_character_selection') {
@@ -242,8 +244,11 @@ function installPetMock(pack) {
       const wearing = member => check(label() === member + '戴着耳机坐在键盘和鼠标前', 'Expected headphones, got ' + label());
       const checkPhoneIdle = (member, headphoneStroke) => {
         emit('pet-input', { kind: 'activity' });
-        tick(119999);
+        tick(118000);
         wearing(member);
+        music(true);
+        tick(1999);
+        check(label() === member + '正在听歌', 'Missing rhythm before phone idle');
         const stroke = ctx.stroke;
         const wornFrames = new Set();
         ctx.stroke = function (...args) {
@@ -252,7 +257,8 @@ function installPetMock(pack) {
         };
         const first = frames;
         tick(1);
-        check(label().includes('玩手机'), 'Phone idle waited for take-off, got ' + label());
+        check(label().includes('玩手机'), 'Music changed phone idle deadline, got ' + label());
+        music(false);
         tick(5000);
         check(label().includes('玩手机'), 'Phone idle stopped early');
         emit('pet-input', { kind: 'activity' });
@@ -279,6 +285,77 @@ function installPetMock(pack) {
       tick(6000);
       wearing('一二');
 
+      const current = () => monitors.at(-1);
+      check(current()?.enabled, 'Wearing headphones should start the media monitor');
+      const music = (playing, generation = current().generation) => emit('pet-music', [generation, playing]);
+      const dancing = () => check(label() === '一二正在听歌', 'Expected music, got ' + label());
+      music(true);
+      tick(650);
+      wearing('一二');
+      music(false);
+      tick(300);
+      wearing('一二');
+      music(true);
+      tick(900);
+      dancing();
+      let musicNotes = 0;
+      const previousStroke = ctx.stroke;
+      ctx.stroke = function (...args) {
+        if (this.strokeStyle === '#ee8698' || this.strokeStyle === '#a482ce') musicNotes++;
+        return previousStroke.apply(this, args);
+      };
+      const before = frames;
+      tick(1000);
+      check(musicNotes > 0, 'Music notes missing');
+      check(frames - before >= 28 && frames - before <= 31, 'Music must have its own 30fps cadence');
+      check(matrices.some(([a,b]) => Math.abs(b) > .01 && a > .9), 'No music tilt');
+      emit('pet-input', { kind: 'backgroundKey', code: 'KeyK', down: true });
+      tick(135);
+      dancing();
+      emit('pet-input', { kind: 'backgroundKey', code: 'KeyK', down: false });
+      music(false);
+      tick(160);
+      dancing();
+      music(true);
+      tick(400);
+      dancing();
+      music(false);
+      tick(330);
+      wearing('一二');
+      music(true);
+      tick(40);
+      dancing();
+      tick(650);
+      music(false);
+      tick(240);
+      wearing('一二');
+      tick(300);
+      wearing('一二');
+      const stopped = frames;
+      tick(600);
+      check(frames === stopped, 'Music kept rendering after fade-out');
+      const stale = current().generation;
+      music(true);
+      emit('pet-visible', false);
+      check(!current().enabled, 'Hidden pet still monitors music');
+      emit('pet-visible', true);
+      check(current().enabled && current().generation !== stale, 'No fresh music subscription on reveal');
+      music(true, stale);
+      tick(1100);
+      wearing('一二');
+      emit('pet-preferences', { ...prefs, musicMotion: false, musicNotes: false });
+      check(current().enabled, 'Obsolete music preferences stopped monitoring');
+      musicNotes = 0;
+      music(true);
+      tick(1600);
+      dancing();
+      check(musicNotes > 0, 'Obsolete music preferences suppressed notes');
+      ctx.stroke = previousStroke;
+      emit('pet-interact', 'tea');
+      tick(1000);
+      check(label().includes('喝热茶'), 'Music blocked a manually requested action');
+      tick(7200);
+      dancing();
       // A model change takes off the old pair first. Color changes keep the same pose.
       const originalStroke = ctx.stroke;
       const chooseBear = variant => emit('pet-preferences', { ...prefs, accessories: {
@@ -286,20 +363,70 @@ function installPetMock(pack) {
         'builtin:beihaiBear': { enabled: true, variant },
       } });
       const strokes = new Set();
+      const earTransforms = [];
       ctx.stroke = function (...args) {
         strokes.add(this.strokeStyle);
+        if (Math.abs(this.lineWidth - 6.15) < .001 &&
+          (this.strokeStyle === '#134b1e' || this.strokeStyle === '#b75e7d')) {
+          earTransforms.push(this.getTransform());
+        }
         return originalStroke.apply(this, args);
       };
+      const checkCatBand = () => {
+        const bounds = canvas.closest('.scene-stage').getBoundingClientRect();
+        check(canvas.height === 550 && Math.abs(bounds.top - 50) < .05 && Math.abs(bounds.height - 500) < .05,
+          'Extra space must sit above the original stage');
+        const height = m => Math.hypot(m.c, m.d);
+        const restingHeight = height(earTransforms.at(-1));
+        music(true);
+        tick(1500);
+        dancing();
+        earTransforms.length = 0;
+        tick(1450);
+        check(earTransforms.length >= 70 && earTransforms.length % 2 === 0, 'Cat ears missing during sway');
+        const firstHeight = height(earTransforms[0]);
+        check(Math.abs(firstHeight - restingHeight) < .001, 'Head size changed when music started');
+        for (let i = 0; i < earTransforms.length; i += 2) {
+          const left = earTransforms[i], right = earTransforms[i + 1];
+          check(Math.abs(height(left) - firstHeight) < .001, 'Headband compressed during sway');
+          const relative = left.inverse().multiply(right);
+          check(Math.abs(relative.f) < .001, 'One cat ear slipped relative to the other');
+        }
+        music(false);
+        tick(550);
+        wearing('一二');
+      };
       chooseBear('bear-cat-black');
+      check(!current().enabled, 'Music still active during take-off');
       tick(1700);
       check(label().includes('戴上耳机'), 'Beihai did not replace Max');
       tick(1900);
       wearing('一二');
       check(strokes.has('#2df516'), 'Black cat lights missing');
+      checkCatBand();
       strokes.clear();
       chooseBear('bear-cat-pink');
       wearing('一二');
       check(strokes.has('#b75e7d') && strokes.has('#ffffff') && !strokes.has('#2df516'), 'Pink cat lights mismatch');
+      checkCatBand();
+      // Sweep through both sides of the beat while gripping the mouse. The
+      // shoulder must stay filled from the cheek to the forearm.
+      music(true);
+      tick(1500);
+      for (let i = 0; i < 24; i++) {
+        emit('pet-input', { kind: 'mouse', dx: i % 2 ? -4 : 4, dy: 0 });
+        tick(75);
+        if (i < 4) continue;
+        dancing();
+        const shoulder = ctx.getImageData(75, 345, 88, 55).data;
+        for (let y = 0; y < 55; y++) {
+          const x = Math.round(67 - y * .54);
+          check(shoulder[(y * 88 + x) * 4 + 3] >= 240, 'Gap between mouse paw and shoulder');
+        }
+      }
+      music(false);
+      tick(1200);
+      wearing('一二');
 
       // Only EarPods should draw white cord cores.
       let cables = 0;
@@ -320,7 +447,7 @@ function installPetMock(pack) {
         if (this.strokeStyle === '#a0a6b3' && Math.abs(this.lineWidth - 1.05) < 0.001) {
           const { a, b, e, f } = this.getTransform();
           check(Math.abs(Math.hypot(a, b) / cableScale - 0.5) < 0.001, 'EarPods shell is not half size');
-          buds.push([e / canvas.width, f / canvas.height]);
+          buds.push([e / canvas.width, (f - 50) / 500]);
         }
         return originalStroke.apply(this, args);
       };
@@ -372,7 +499,7 @@ function installPetMock(pack) {
       let bandY;
       ctx.stroke = function (...args) {
         if (this.strokeStyle === '#f2f4f8' && this.lineWidth === 6) {
-          bandY = this.getTransform().transformPoint({ x: 119, y: 91 }).y / canvas.height;
+          bandY = (this.getTransform().transformPoint({ x: 119, y: 91 }).y - 50) / 500;
         }
         return stroke.apply(this, args);
       };
@@ -594,7 +721,7 @@ function installPetMock(pack) {
     emit('pet-input', { kind: 'backgroundKey', code: 'KeyA', down: false });
     tick(300);
     const pointer = (type, dx = 0) => {
-      const rect = canvas.getBoundingClientRect();
+      const rect = canvas.closest('.scene-stage').getBoundingClientRect();
       canvas.dispatchEvent(new PointerEvent(type, {
         pointerId: 1, isPrimary: true, pointerType: 'mouse', bubbles: true,
         button: 0, buttons: type === 'pointerup' ? 0 : 1,
@@ -716,7 +843,7 @@ async function checkPetHost(port, baseUrl) {
     action('ack', { type: 'restReminder', phase: 'acknowledge' }, 29),
   ];
   const init = '(' + installPetMock.toString() + ')(' + JSON.stringify({ manifest, models }) + ')';
-  await withPage(port, 600, 500, init, async ({ goto, evalJson }) => {
+  await withPage(port, 600, 550, init, async ({ goto, evalJson }) => {
     await goto(baseUrl + '/index.html');
     await evalJson('return window.runPetChecks()');
   });
@@ -806,6 +933,7 @@ async function runTests(port, baseUrl) {
           if (cmd === 'get_pet_settings') {
             return {
               appVersion: '0.3.0',
+              musicAvailable: true,
               preferences: {
                 character: '一二',
                 scale: 1,
@@ -1010,6 +1138,7 @@ async function runTests(port, baseUrl) {
       };
       control('toggle').click();
       const initial = control('model').value;
+      const labels = Array.from(control('model').options, option => option.textContent);
       choose('variant', 'purple');
       choose('model', 'beihaiBear');
       const styles = Array.from(control('variant').options, option => option.textContent);
@@ -1019,10 +1148,15 @@ async function runTests(port, baseUrl) {
       choose('model', 'beihaiBear');
       const bearColor = control('variant').value;
       choose('model', 'airpodsMax');
-      return [initial, whiteOnly, control('variant').value, control('variant').options.length, bearColor, ...styles];
+      return [...labels, initial, whiteOnly, control('variant').value, control('variant').options.length, bearColor, ...styles];
     `);
-    assert(headphones.join() === 'airpodsMax,true,purple,6,bear-cat-black,黑色,粉色,萌猫版黑色,萌猫版粉色',
+    assert(headphones.join() === 'BearPods Max,BearPods,北海巨熊,airpodsMax,true,purple,6,bear-cat-black,黑色,粉色,萌猫版黑色,萌猫版粉色',
       'Built-in model/variant mismatch: ' + headphones);
+    const musicControls = await evalJson(`
+      return !!document.querySelector('[name=musicMotion], [name=musicNotes], .music-hint')
+        || /听歌律动|漂浮音符/.test(document.body.textContent);
+    `);
+    assert(!musicControls, 'Retired music controls still present');
     results.push('desktop-settings-pack-ui');
   });
 
@@ -1207,7 +1341,7 @@ async function runTests(port, baseUrl) {
 
   await checkPetHost(port, baseUrl);
   results.push('desktop-main-vector-lifecycle');
-  await withPage(port, 600, 500, '(' + installPetMock.toString() + ')(null)', async ({ goto, evalJson }) => {
+  await withPage(port, 600, 550, '(' + installPetMock.toString() + ')(null)', async ({ goto, evalJson }) => {
     await goto(baseUrl + '/index.html');
     await evalJson('return window.runPetChecks()');
   });
@@ -1226,7 +1360,9 @@ async function main() {
   let server;
   let chrome;
   try {
-    execFileSync('npm', ['run', 'build', '--', '--outDir', outDir], {
+    const windows = process.platform === 'win32';
+    const npm = windows ? [path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')] : [];
+    execFileSync(windows ? process.execPath : 'npm', [...npm, 'run', 'build', '--', '--outDir', outDir], {
       cwd: REPO_ROOT,
       stdio: 'pipe',
     });
