@@ -1065,6 +1065,7 @@ fn resolve_active_menu_metadata(desktop: &Desktop) -> ActiveMenuMetadata {
                 MenuActionSummary { id: "drumstick".into(), label: "吃鸡腿".into() },
                 MenuActionSummary { id: "tea".into(), label: "喝热茶".into() },
                 MenuActionSummary { id: "boba".into(), label: "喝珍珠奶茶".into() },
+                MenuActionSummary { id: "cola".into(), label: "喝可乐".into() },
                 MenuActionSummary { id: "headStack".into(), label: "叠叠乐".into() },
                 MenuActionSummary { id: "cheekRub".into(), label: "揉脸".into() },
                 MenuActionSummary { id: "stretch".into(), label: "伸懒腰".into() },
@@ -2011,6 +2012,7 @@ fn rebuild_linux_context_menu(app: &AppHandle, desktop: &Desktop) -> tauri::Resu
         let drink_menu = SubmenuBuilder::new(app, "喝点啥")
             .text("interact-tea", "喝热茶")
             .text("interact-boba", "喝珍珠奶茶")
+            .text("interact-cola", "喝可乐")
             .build()?;
         let do_menu = SubmenuBuilder::new(app, "做点啥")
             .text("interact-head-stack", "叠叠乐")
@@ -2108,6 +2110,7 @@ fn menu_action_for_id(
         "interact-drumstick" => MenuAction::Interact(PetInteraction::Drumstick),
         "interact-tea" => MenuAction::Interact(PetInteraction::Tea),
         "interact-boba" => MenuAction::Interact(PetInteraction::Boba),
+        "interact-cola" => MenuAction::Interact(PetInteraction::Cola),
         "interact-cheek-rub" => MenuAction::Interact(PetInteraction::CheekRub),
         "interact-stretch" => MenuAction::Interact(PetInteraction::Stretch),
         "interact-whistle" => MenuAction::Interact(PetInteraction::Whistle),
@@ -2277,6 +2280,7 @@ pub enum PetInteraction {
     Drumstick,
     Tea,
     Boba,
+    Cola,
     CheekRub,
     Stretch,
     Whistle,
@@ -3682,6 +3686,8 @@ mod tests {
         assert_eq!(noodle, MenuAction::Interact(PetInteraction::Noodle));
         let drumstick: MenuAction = serde_json::from_str("{\"interact\":\"drumstick\"}").unwrap();
         assert_eq!(drumstick, MenuAction::Interact(PetInteraction::Drumstick));
+        let cola: MenuAction = serde_json::from_str("{\"interact\":\"cola\"}").unwrap();
+        assert_eq!(cola, MenuAction::Interact(PetInteraction::Cola));
         let cheek_rub: MenuAction = serde_json::from_str("{\"interact\":\"cheekRub\"}").unwrap();
         assert_eq!(cheek_rub, MenuAction::Interact(PetInteraction::CheekRub));
         assert_eq!(
@@ -3823,6 +3829,10 @@ mod tests {
         assert_eq!(
             menu_action_for_id("interact-boba", true, false, false, Character::一二),
             Some(MenuAction::Interact(PetInteraction::Boba))
+        );
+        assert_eq!(
+            menu_action_for_id("interact-cola", true, false, false, Character::一二),
+            Some(MenuAction::Interact(PetInteraction::Cola))
         );
         assert_eq!(
             menu_action_for_id("interact-cheek-rub", true, false, false, Character::一二),

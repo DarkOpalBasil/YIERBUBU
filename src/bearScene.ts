@@ -20,6 +20,7 @@ import { drawWhistleEye, drawWhistleMouth, drawWhistleNotes } from './whistle';
 import { drawNosePickEye, drawNosePickMouth, drawNosePickPaw } from './nosePick';
 import { drawNoodleCupAndArms, drawNoodleEye, drawNoodleTorso } from './noodle';
 import { drawDrumstickOverlay } from './drumstick';
+import { drawColaBrows, drawColaEye, drawColaOverlay } from './cola';
 
 export { scene };
 
@@ -250,6 +251,22 @@ function puffHeadCheeks(base: readonly number[][], puff: number): HeadPaths {
   return makeHeadPaths(segs);
 }
 
+function suckHeadCheeks(base: readonly number[][], suck: number): HeadPaths {
+  if (suck <= 0.003) return base === sideHeadSegments ? sideHead : bubuHead;
+  const lx = suck * 2.9;
+  const rx = suck * 2.25;
+  const ly = suck * 0.55;
+  const segs = base.map((seg, i) => {
+    if (i === 0) return [seg[0] + lx * 0.35, seg[1] - ly * 0.25];
+    if (i === 1) return [seg[0] + lx, seg[1] - ly, seg[2] + lx * 1.15, seg[3] - ly * 0.35, seg[4] + lx * 0.25, seg[5]];
+    if (i === 5) return [seg[0], seg[1], seg[2] - rx * 0.25, seg[3], seg[4] - rx * 0.45, seg[5] - ly * 0.15];
+    if (i === 6) return [seg[0] - rx * 1.15, seg[1] - ly * 0.35, seg[2] - rx, seg[3] - ly, seg[4] - rx * 0.25, seg[5] - ly * 0.25];
+    if (i === 8) return [seg[0], seg[1], seg[2] + lx * 0.2, seg[3] - ly * 0.15, seg[4] + lx * 0.35, seg[5] - ly * 0.25];
+    return seg;
+  });
+  return makeHeadPaths(segs);
+}
+
 export function bubuHeadWhileRubbing(amount: number, from = bubuHeadSegments): HeadPaths {
   if (amount === 0 && from === bubuHeadSegments) return bubuHead;
   if (amount === 1) return sideHead;
@@ -463,6 +480,7 @@ function headPose(
   const phone = deskIdle?.kind === 'phone' ? deskIdle.pose : null;
   const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
   const boba = deskIdle?.kind === 'boba' ? deskIdle.pose : null;
+  const cola = deskIdle?.kind === 'cola' ? deskIdle.pose : null;
   const noodle = deskIdle?.kind === 'noodle' ? deskIdle.pose : null;
   const drumstick = deskIdle?.kind === 'drumstick' ? deskIdle.pose : null;
   const eatPose = noodle ?? drumstick;
@@ -473,7 +491,7 @@ function headPose(
   const idleDy = phone ? phone.hunch * 10.2 + phone.headExtraY : tea ? tea.headDy : boba ? boba.headDy
     : eatPose ? eatPose.headNod * 1.2 : sleep ? sleep.headDy : whistle?.headRise ?? 0;
   const idleRot = phone ? phone.hunch * 0.02 + phone.headExtraRot : tea ? tea.headRot : boba ? boba.headRot : sleep ? sleep.headRot : 0;
-  const idleScaleX = phone ? 1 - phone.headSquash : boba ? boba.headSquashX : sleep ? sleep.headSquashX : 1;
+  const idleScaleX = phone ? 1 - phone.headSquash : boba ? boba.headSquashX : cola ? 1 - 0.008 * cola.suck : sleep ? sleep.headSquashX : 1;
   const idleScaleY = phone ? 1 + phone.headSquash : boba ? boba.headSquashY : sleep ? sleep.headSquashY : 1;
 
   const isBubu = character === '布布';
@@ -500,7 +518,7 @@ function headPose(
 
   return {
     transform, left, character, facing, rub, gather, align, deskIdle, gazeOffset, typingTurn, music,
-    leftTurn, rightTurn, dip, centered, lookingDown, phone, tea, boba, eatPose, sleep, whistle, nosePick,
+    leftTurn, rightTurn, dip, centered, lookingDown, phone, tea, boba, cola, eatPose, sleep, whistle, nosePick,
     isBubu, turn, cheekDip, faceTurn, turnedHead,
   };
 }
@@ -511,13 +529,14 @@ function drawHead(
 ): HeadRenderResult {
   const {
     transform, left, character, facing, rub, gather, align, deskIdle, gazeOffset, typingTurn, music,
-    leftTurn, rightTurn, dip, centered, lookingDown, phone, tea, boba, eatPose, sleep, whistle, nosePick,
+    leftTurn, rightTurn, dip, centered, lookingDown, phone, tea, boba, cola, eatPose, sleep, whistle, nosePick,
     isBubu, turn, cheekDip, faceTurn, turnedHead,
   } = pose;
   ctx.save();
   ctx.transform(transform.a, transform.b, transform.c, transform.d, transform.e, transform.f);
   const paths = turnedHead?.paths ?? (centered ? bubuHead
     : eatPose && eatPose.cheekPuff > 0.003 ? puffHeadCheeks(isBubu ? bubuHeadSegments : sideHeadSegments, eatPose.cheekPuff)
+    : cola && cola.suck > 0.003 ? suckHeadCheeks(isBubu ? bubuHeadSegments : sideHeadSegments, cola.suck)
     : isBubu ? bubuHeadWhileRubbing(rub.amount) : sideHead);
   const { outline } = paths;
   const bubuLeftEarX = mix(66, 67, rub.amount);
@@ -563,9 +582,9 @@ function drawHead(
   ctx.fillStyle = colors[character].blush;
   ctx.save();
   ctx.clip(rubMask ? leftRubMask : outline);
-  const idleBlushDrop = phone ? phone.hunch * 1.6 : boba ? -boba.suck * 0.8 : sleep ? sleep.sleepPose * 2.2 : 0;
+  const idleBlushDrop = phone ? phone.hunch * 1.6 : boba ? -boba.suck * 0.8 : cola ? -cola.suck * 1.15 : sleep ? sleep.sleepPose * 2.2 : 0;
   const blushX = (phone?.gazeX ?? 0) * 0.18 + (typingTurn !== undefined ? 24 * turn : (gazeOffset?.x ?? 0) * 0.18);
-  const bobaBlushIn = boba ? boba.suck * 1.4 : eatPose ? -eatPose.cheekPuff * 1.35 : 0;
+  const bobaBlushIn = boba ? boba.suck * 1.4 : cola ? cola.suck * 3.45 : eatPose ? -eatPose.cheekPuff * 1.35 : 0;
   const blushDrop = (lookingDown ? 2.5 : 0) + idleBlushDrop;
   const rubFaceY = rub.y * 0.045;
   const leftBlush = centered ? { x: 72.5, y: 129.5 + blushDrop } : {
@@ -666,6 +685,9 @@ function drawHead(
     } else if (boba) {
       drawBobaEye(ctx, 84.5, centered ? 109 : 108.5, boba.blink, boba.suck);
       drawBobaEye(ctx, 137.5, centered ? 109 : 109.5, boba.blink, boba.suck);
+    } else if (cola) {
+      drawColaEye(ctx, 84.5, centered ? 109 : 108.5, cola.blink, cola.suck * 1.55);
+      drawColaEye(ctx, 137.5, centered ? 109 : 109.5, cola.blink, -cola.suck * 1.55);
     } else if (eatPose) {
       drawNoodleEye(ctx, 84.5, centered ? 109 : 108.5, eatPose.blink);
       drawNoodleEye(ctx, 137.5, centered ? 109 : 109.5, eatPose.blink);
@@ -674,6 +696,7 @@ function drawHead(
       oval(ctx, 137.5, centered ? 109 : 109.5 - faceTurn, centered ? 7 : mix(7.1, 6.9, faceTurn), 7.2);
     }
     if (phone && phone.browAlpha > 0.01) drawPhoneBrows(ctx, phone.browAlpha);
+    if (cola && cola.browAlpha > 0.01) drawColaBrows(ctx, cola.browAlpha, cola.suck);
     if (whistle) {
       drawWhistleMouth(ctx, smile, whistle);
     } else if (nosePick) {
@@ -688,7 +711,7 @@ function drawHead(
       drawSleepMouth(ctx, sleep.sleepMouth, sleep.mouthScale);
     } else if (tea) {
       drawTeaMouth(ctx, tea.mouthMode, tea.mouthBlend, smile);
-    } else if ((!boba || boba.mouthLatch < 0.5) && (!eatPose || eatPose.mouthLatch < 0.45)) {
+    } else if ((!boba || boba.mouthLatch < 0.5) && (!cola || cola.mouthLatch < 0.45) && (!eatPose || eatPose.mouthLatch < 0.45)) {
       ctx.stroke(smile);
     }
     ctx.restore();
@@ -1116,11 +1139,12 @@ export function drawBearScene(
   const phone = deskIdle?.kind === 'phone' ? deskIdle.pose : null;
   const tea = deskIdle?.kind === 'tea' ? deskIdle.pose : null;
   const boba = deskIdle?.kind === 'boba' ? deskIdle.pose : null;
+  const cola = deskIdle?.kind === 'cola' ? deskIdle.pose : null;
   const noodle = deskIdle?.kind === 'noodle' ? deskIdle.pose : null;
   const drumstick = deskIdle?.kind === 'drumstick' ? deskIdle.pose : null;
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
   const nosePick = deskIdle?.kind === 'nosePick' ? deskIdle.pose : null;
-  const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : boba ? boba.armReach : noodle ? noodle.armReach : drumstick ? drumstick.armReach : sleep ? sleep.pawFold : 0;
+  const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : boba ? boba.armReach : cola ? cola.armReach : noodle ? noodle.armReach : drumstick ? drumstick.armReach : sleep ? sleep.pawFold : 0;
   const pawFree = 1 - idleBusy;
   const leftReach = smoothStep(leftMotion?.swing ?? 0) * pawFree;
   // 抠鼻的爪子收回来时，画面右侧的爪子才逐渐接过按键。
@@ -1369,6 +1393,8 @@ export function drawBearScene(
     drawTeaMugAndArms(ctx, character, tea, bearToScene);
   } else if (boba) {
     drawBobaCupAndArms(ctx, character, boba, head.transform, bearToScene, headphones !== null && headphones !== EARPODS_MODEL_ID);
+  } else if (cola) {
+    drawColaOverlay(ctx, character, cola, head.transform, bearToScene);
   } else if (noodle) {
     drawNoodleCupAndArms(ctx, character, noodle, head.transform, bearToScene);
   } else if (drumstick) {

@@ -38,6 +38,7 @@ import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
 import { noodleDurationMs } from './noodle';
 import { drumstickDurationMs } from './drumstick';
+import { colaDurationMs } from './cola';
 import { cheekRubDurationMs, cheekRubExitDuration } from './cheekRubMotion';
 import type { CheekPinchMotion } from './cheekPinch';
 import {
@@ -176,6 +177,7 @@ type RestReminder =
 const shortIdleActions = {
   tea: { durationMs: teaDurationMs },
   boba: { durationMs: bobaDurationMs },
+  cola: { durationMs: colaDurationMs },
   noodle: { durationMs: noodleDurationMs },
   drumstick: { durationMs: drumstickDurationMs },
   cheekRub: { durationMs: cheekRubDurationMs },
@@ -209,6 +211,7 @@ const idleDescriptions: Record<IdleKind, string> = {
   phone: '正在偷偷玩手机',
   tea: '正在喝热茶',
   boba: '正在喝珍珠奶茶',
+  cola: '正在喝可乐',
   noodle: '正在吃泡面',
   drumstick: '正在吃鸡腿',
   cheekRub: '正在揉脸',

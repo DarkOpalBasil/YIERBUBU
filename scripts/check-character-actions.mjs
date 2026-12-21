@@ -367,10 +367,10 @@ for (let mask = 0; mask < 8; mask++) {
   const reg = new ActionRegistry(builtin, 'yier');
   function checkRandomHeadStack() {
     assert.deepEqual(reg.index.menu.filter(m => m.action.interruptible === false).map(m => m.id), ['headStack']);
-    assert.equal(reg.index.random.reduce((s, r) => s + r.weight, 0), 13);
+    assert.equal(reg.index.random.reduce((s, r) => s + r.weight, 0), 15);
     assert(reg.index.random.every(entry => entry.chance === 0.5));
-    // Tea and boba occupy the first four slots. Head stack gets the next two.
-    const pick = reg.pickWeightedRandomAction(() => 5 / 13);
+    // Tea, boba and cola occupy the first six slots. Head stack gets the next two.
+    const pick = reg.pickWeightedRandomAction(() => 7 / 15);
     assert.equal(pick.action.id, 'headStack');
     assert.equal(pick.weight, 2);
     assert.equal(pick.cooldownMs, BUILTIN_TIMINGS.shortIdleCooldownMs);
