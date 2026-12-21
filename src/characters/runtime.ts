@@ -1,5 +1,5 @@
 import type {
-  CharacterRef, DeviceTheme, Handoff, HitRegion, MemberFrame, MemberInfo, MemberTransitionFrame, PackRuntime, ScenePoint,
+  CharacterRef, DeviceTheme, HitRegion, MemberFrame, MemberInfo, MemberTransitionFrame, PackRuntime, ScenePoint,
 } from './types';
 
 let nextRuntimeInstanceId = 1;
@@ -96,10 +96,6 @@ export class CharacterRuntimeHost {
 
   findMember(memberId: string): MemberInfo | undefined {
     return this.activeRuntime.members.find((m) => m.id === memberId);
-  }
-
-  findHandoff(fromMemberId: string, toMemberId: string): Handoff | undefined {
-    return this.activeRuntime.handoffs?.find((h) => h.from === fromMemberId && h.to === toMemberId);
   }
 
   selectMember(memberId: string): boolean {

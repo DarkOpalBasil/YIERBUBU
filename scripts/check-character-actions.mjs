@@ -328,18 +328,22 @@ for (let mask = 0; mask < 8; mask++) {
   // At t=15_000: both pass chance (< 0.5); weight draw 0.9 * (1+3)=3.6 -> picks 'hop' (weight 3)
   const firstPick = reg.tryPickRandomAction(15_000, 0, makeSeededRng([0.1, 0.2, 0.9]));
   assert.equal(firstPick?.action.id, 'hop');
+  assert.equal(reg.nextRandomCheckAt(15_000, 0), 30_000);
 
   // At t=30_000: 'hop' is still on 30s cooldown (until 45_000), only 'flick' is eligible!
   const secondPick = reg.tryPickRandomAction(30_000, 0, makeSeededRng([0.1, 0.0]));
   assert.equal(secondPick?.action.id, 'flick');
+  assert.equal(reg.nextRandomCheckAt(30_000, 0), 45_000);
 
   // At t=45_000: 'flick' is on 45s cooldown (until 75_000), 'hop' cooldown just expired!
   const thirdPick = reg.tryPickRandomAction(45_000, 0, makeSeededRng([0.2, 0.0]));
   assert.equal(thirdPick?.action.id, 'hop');
+  assert.equal(reg.nextRandomCheckAt(45_000, 0), 75_000);
 
   // Chance miss returns undefined without applying cooldown
   const missPick = reg.tryPickRandomAction(75_000, 0, makeSeededRng([0.9, 0.9]));
   assert.equal(missPick, undefined);
+  assert.equal(reg.nextRandomCheckAt(75_000, 0), 90_000);
 
   // Switching member clears cooldowns and random triggers
   reg.bind(randomOnlyPack, 'b');

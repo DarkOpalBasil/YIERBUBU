@@ -158,7 +158,7 @@ function installPetMock(pack) {
   let version = 1;
   const packId = pack?.manifest.id ?? 'builtin.yierbubu';
   const prefs = {
-    character: '一二', devicesFacePet: false, keyProjection: !pack, opacity: 100,
+    character: '一二', devicesFacePet: false, keyProjection: !pack, opacity: 100, powerSaving: false,
     accessories: pack ? {
       [packId + ':leaf:hat']: { enabled: true, variant: 'red' },
       [packId + ':bud:hat']: { enabled: true, variant: 'blue' },
@@ -220,7 +220,11 @@ function installPetMock(pack) {
     let frames = 0;
     let matrices = [];
     let hats = [];
-    ctx.clearRect = (...args) => { frames++; matrices = []; hats = []; clear(...args); };
+    ctx.clearRect = (...args) => {
+      // Keyboard patches and desk caches can also clear subrectangles.
+      if (args[2] === 600 && args[3] >= 500) { frames++; matrices = []; hats = []; }
+      clear(...args);
+    };
     ctx.transform = (...args) => { matrices.push(args); transform(...args); };
     if (pack) ctx.fill = (...args) => {
       if (ctx.fillStyle === '#f30123' || ctx.fillStyle === '#3102ff') hats.push(ctx.fillStyle);
@@ -309,6 +313,39 @@ function installPetMock(pack) {
       check(musicNotes > 0, 'Music notes missing');
       check(frames - before >= 28 && frames - before <= 31, 'Music must have its own 30fps cadence');
       check(matrices.some(([a,b]) => Math.abs(b) > .01 && a > .9), 'No music tilt');
+      const musicGeneration = current().generation;
+      for (const powerSaving of [true, false]) {
+        emit('pet-preferences', { ...prefs, powerSaving });
+        const start = frames;
+        tick(1000);
+        check(Math.abs(frames - start - (powerSaving ? 15 : 30)) <= 1, 'Incorrect live music cadence');
+        check(current().generation === musicGeneration, 'Power change restarted media monitoring');
+        dancing();
+      }
+      // Simulate high refresh. The interaction owns redraws until it settles.
+      const normalRAF = window.requestAnimationFrame;
+      window.requestAnimationFrame = fn => setTimeout(() => fn(now), 1000 / 144);
+      for (const powerSaving of [false, true]) {
+        emit('pet-preferences', { ...prefs, powerSaving });
+        const start = frames;
+        const keycaps = new Set();
+        for (let i = 0; i < 10; ++i) {
+          for (const down of [true, false]) {
+            emit('pet-input', { kind: 'backgroundKey', code: i % 2 ? 'KeyA' : 'KeyP', down });
+            tick(50);
+          }
+          for (const canvas of document.querySelectorAll('#key-projections canvas')) keycaps.add(canvas);
+        }
+        check(keycaps.size === 6, 'Typing did not reuse the six projection canvases');
+        const target = powerSaving ? 30 : 60;
+        check(Math.abs(frames - start - target) <= 3, 'Unexpected 144Hz typing cadence: ' + (frames - start));
+        tick(3000);
+        const resumed = frames;
+        tick(1000);
+        check(Math.abs(frames - resumed - target / 2) <= 1, 'Music timer missing or duplicated after typing');
+      }
+      window.requestAnimationFrame = normalRAF;
+      emit('pet-preferences', prefs);
       emit('pet-input', { kind: 'backgroundKey', code: 'KeyK', down: true });
       tick(135);
       dancing();
@@ -336,7 +373,10 @@ function installPetMock(pack) {
       check(frames === stopped, 'Music kept rendering after fade-out');
       const stale = current().generation;
       music(true);
+      const caps = [...document.querySelectorAll('#key-projections canvas')];
       emit('pet-visible', false);
+      check(!document.querySelector('#key-projections canvas') && caps.every(c => !c.width && !c.height),
+        'Hidden pet retained projection canvases');
       check(!current().enabled, 'Hidden pet still monitors music');
       emit('pet-visible', true);
       check(current().enabled && current().generation !== stale, 'No fresh music subscription on reveal');
@@ -382,7 +422,15 @@ function installPetMock(pack) {
         tick(1500);
         dancing();
         earTransforms.length = 0;
+        const gradient = ctx.createLinearGradient;
+        let gradients = 0;
+        ctx.createLinearGradient = function (...args) {
+          gradients++;
+          return gradient.apply(this, args);
+        };
         tick(1450);
+        ctx.createLinearGradient = gradient;
+        check(gradients === 0, 'Stable listening pose recreated gradients');
         check(earTransforms.length >= 70 && earTransforms.length % 2 === 0, 'Cat ears missing during sway');
         const firstHeight = height(earTransforms[0]);
         check(Math.abs(firstHeight - restingHeight) < .001, 'Head size changed when music started');
@@ -683,6 +731,20 @@ function installPetMock(pack) {
       tick(7000);
       wearing('一二');
 
+      Date.prototype.getHours = () => 1;
+      emit('pet-input', { kind: 'activity' });
+      tick(126000);
+      check(label().includes('打瞌睡'), 'Late-night sleep never started');
+      for (const powerSaving of [false, true, false]) {
+        emit('pet-preferences', { ...prefs, powerSaving });
+        const start = frames;
+        tick(2000);
+        check(Math.abs(frames - start - (powerSaving ? 16 : 30)) <= 1, 'Incorrect sleep cadence');
+      }
+      emit('pet-input', { kind: 'activity' });
+      tick(4000);
+      wearing('一二');
+
       emit('pet-interact', 'headStack');
       tick(800);
       emit('pet-exit');
@@ -940,6 +1002,7 @@ async function runTests(port, baseUrl) {
                 opacity: 1,
                 alwaysOnTop: true,
                 keyProjection: true,
+                powerSaving: false,
                 devicesFacePet: true,
                 keyboardLayout: '87',
                 updateMode: 'manual',
@@ -1035,6 +1098,15 @@ async function runTests(port, baseUrl) {
       };
     `);
     assert(initial.panelVisible, 'Desktop settings pack panel should be visible');
+    const powerToggle = await evalJson(`
+      const input = document.querySelector('input[name="powerSaving"]');
+      if (!input?.getClientRects().length || input.checked) return false;
+      input.click();
+      await new Promise(r => setTimeout(r, 20));
+      return window.__mockState.invokes.some(({cmd, args}) =>
+        cmd === 'set_pet_preference' && args.change.kind === 'powerSaving' && args.change.value === true);
+    `);
+    assert(powerToggle, 'Windows power saving should default to off and send the saved preference');
     assert(initial.cardCount === 2, `Expected 2 pack cards, got ${initial.cardCount}`);
     assert(initial.injectedImgs === 0 && !initial.xssTriggered, 'XSS payload must render as pure text');
     assert(initial.authorText.includes('<img src=x'), `Author text should render literal string: ${initial.authorText}`);

@@ -343,7 +343,6 @@ export function evaluateTimelineBehavior(
 }
 
 interface ActivePointerState {
-  readonly action: ActionRegistration;
   readonly behavior: PointerBehavior;
   drag: DragInput;
   releasingFrom?: { readonly sample: BehaviorSample; readonly startedAtMs: number };
@@ -359,10 +358,6 @@ interface ActiveTimelineState {
 export class BehaviorController {
   private pointerState: ActivePointerState | null = null;
   private timelineState: ActiveTimelineState | null = null;
-
-  get activePointerActionId(): string | null {
-    return this.pointerState?.action.id ?? null;
-  }
 
   get activeTimelineActionId(): string | null {
     return this.timelineState?.action.id ?? null;
@@ -385,7 +380,6 @@ export class BehaviorController {
     // Gesture preempts competing automatic timeline actions.
     this.timelineState = null;
     this.pointerState = {
-      action,
       behavior: action.behavior,
       drag: { dx: 0, dy: 0 },
     };
@@ -400,11 +394,11 @@ export class BehaviorController {
 
   releasePointer(nowMs: number): boolean {
     if (!this.pointerState || this.pointerState.releasingFrom) return false;
-    const currentSample = evaluatePointerBehaviorSample(this.pointerState.behavior, this.pointerState.drag);
     if (!this.pointerState.behavior.release || this.pointerState.behavior.release.durationMs <= 0) {
       this.pointerState = null;
       return true;
     }
+    const currentSample = evaluatePointerBehaviorSample(this.pointerState.behavior, this.pointerState.drag);
     this.pointerState.releasingFrom = { sample: currentSample, startedAtMs: nowMs };
     return true;
   }

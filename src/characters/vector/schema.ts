@@ -9,9 +9,6 @@ import type {
 const PACK_API_VERSION = 1;
 
 const PACK_LIMITS = Object.freeze({
-  maxArchiveBytes: 4 * 1024 * 1024,
-  maxExtractedBytes: 16 * 1024 * 1024,
-  maxManifestBytes: 64 * 1024,
   maxLayersPerMember: 128,
   maxShapesPerLayer: 128,
   maxPathCommandsPerMember: 20_000,

@@ -73,8 +73,9 @@ function drawExitPose(
 ): void {
   const isBubu = character === '布布';
   // #22、#23 角色已离开画面，桌面和文字继续播放。
-  const frame = exitFrames[Math.floor(rawFrame) - startFrame];
-  if (!frame) return;
+  const index = Math.floor(rawFrame) - startFrame;
+  if (index >= exitFrames.length) return;
+  const frame = exitFrames.get(index);
   const pose = frame[character];
 
   // #14–#17 把原画的右边界移到画布外，避免出画时提前截断。

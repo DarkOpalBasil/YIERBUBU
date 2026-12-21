@@ -164,6 +164,8 @@ struct Preferences {
     opacity: u16,
     always_on_top: bool,
     key_projection: bool,
+    #[cfg(windows)]
+    power_saving: bool,
     headphones: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     accessories: BTreeMap<String, SavedAccessoryState>,
@@ -181,6 +183,8 @@ impl Default for Preferences {
             opacity: 100,
             always_on_top: true,
             key_projection: false,
+            #[cfg(windows)]
+            power_saving: false,
             headphones: false,
             accessories: BTreeMap::new(),
             devices_face_pet: false,
@@ -199,6 +203,8 @@ pub enum PreferenceChange {
     Opacity(u16),
     AlwaysOnTop(bool),
     KeyProjection(bool),
+    #[cfg(windows)]
+    PowerSaving(bool),
     Accessory(AccessoryPreferenceChange),
     DevicesFacePet(bool),
     KeyboardLayout(KeyboardLayout),
@@ -771,6 +777,24 @@ pub fn set_macos_input(
     Ok(macos::sync(app, paused))
 }
 
+fn save_and_emit_preferences(
+    app: &AppHandle,
+    mut file: std::sync::MutexGuard<'_, SettingsFile>,
+    rollback: impl FnOnce(&mut Preferences),
+) -> Result<(), String> {
+    if let Err(error) = file.save() {
+        rollback(&mut file.saved.preferences);
+        return Err(error.to_string());
+    }
+    if let Some(task) = file.pending_save.take() {
+        task.abort();
+    }
+    let preferences = file.saved.preferences.clone();
+    drop(file);
+    app.emit("pet-preferences", preferences)
+        .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub fn set_pet_preference(
     app: AppHandle,
@@ -832,6 +856,15 @@ pub fn set_pet_preference(
         }
         PreferenceChange::AlwaysOnTop(value) => file.saved.preferences.always_on_top = value,
         PreferenceChange::KeyProjection(value) => file.saved.preferences.key_projection = value,
+        #[cfg(windows)]
+        PreferenceChange::PowerSaving(value) => {
+            let previous = file.saved.preferences.power_saving;
+            if value == previous {
+                return Ok(());
+            }
+            file.saved.preferences.power_saving = value;
+            return save_and_emit_preferences(&app, file, |prefs| prefs.power_saving = previous);
+        }
         PreferenceChange::Accessory(ref update) => {
             let selection = effective_saved_selection(&file.saved);
             let key = accessory_storage_key(&selection, &update.accessory_id);
@@ -859,18 +892,7 @@ pub fn set_pet_preference(
                 return Ok(());
             }
             file.saved.preferences.rest_reminder = value;
-            if let Err(error) = file.save() {
-                file.saved.preferences.rest_reminder = previous;
-                return Err(error.to_string());
-            }
-            if let Some(task) = file.pending_save.take() {
-                task.abort();
-            }
-            let preferences = file.saved.preferences.clone();
-            drop(file);
-            return app
-                .emit("pet-preferences", preferences)
-                .map_err(|error| error.to_string());
+            return save_and_emit_preferences(&app, file, |prefs| prefs.rest_reminder = previous);
         }
         #[cfg(target_os = "macos")]
         PreferenceChange::OverFullscreen(value) => file.saved.macos_over_fullscreen = value,
@@ -3573,6 +3595,23 @@ mod tests {
         assert_eq!(saved["accessories"]["builtin:airpodsMax"]["model"], "earPods");
         assert_eq!(saved["accessories"]["builtin:airpodsMax"]["enabled"], true);
         assert!(saved.get("musicMotion").is_none() && saved.get("musicNotes").is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn power_saving_is_opt_in_and_survives_reload() {
+        let mut legacy: Preferences = serde_json::from_str(r#"{"keyProjection":true}"#).unwrap();
+        assert!(!legacy.power_saving);
+        let change: PreferenceChange =
+            serde_json::from_str(r#"{"kind":"powerSaving","value":true}"#).unwrap();
+        let PreferenceChange::PowerSaving(enabled) = change else {
+            panic!("expected powerSaving preference");
+        };
+        legacy.power_saving = enabled;
+        let saved = serde_json::to_value(legacy).unwrap();
+        assert_eq!(saved["powerSaving"], true);
+        let restored: Preferences = serde_json::from_value(saved).unwrap();
+        assert!(restored.power_saving && restored.key_projection);
     }
 
     #[test]

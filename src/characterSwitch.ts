@@ -130,7 +130,7 @@ function drawHop(ctx: CanvasRenderingContext2D, character: Character, elapsed: n
   const x = mix(x0, x1, mix(hopTravel[index], hopTravel[index + 1], tick - index));
   const lift = hopLift[index];
   shadow(ctx, x, floor + 4, 58 - lift * 0.7, (0.13 - lift * 0.002) * alpha);
-  paint(ctx, hops[character][index], { x, y: floor, pivotX: 101, pivotY: 228, scale: 1.08, alpha });
+  paint(ctx, hops[character].get(index), { x, y: floor, pivotX: 101, pivotY: 228, scale: 1.08, alpha });
 }
 
 function drawJumpOff(ctx: CanvasRenderingContext2D, time: number, character: Character, landingX: number, alpha: number): void {
@@ -143,7 +143,7 @@ function drawJumpOff(ctx: CanvasRenderingContext2D, time: number, character: Cha
   shadow(ctx, x, floor + 3, 44, 0.12 * alpha * between(time, 960, jumpOffEnd));
   const bubu = character === '布布';
   // 跳离椅子复用走路的第 1、5 个姿态，落地时沿脚底压缩。
-  paint(ctx, walks[character][frame * 4], {
+  paint(ctx, walks[character].get(frame * 4), {
     x, y, scale, scaleY: scale * (1 - 0.055 * compression), alpha,
     mirror: !bubu, tilt: -0.105 * Math.sin(Math.PI * progress), pivotX: 121, pivotY: bubu ? 222 : stepFeet[frame],
   });
@@ -156,7 +156,7 @@ function drawDeparture(ctx: CanvasRenderingContext2D, time: number, from: Charac
   const y = mix(floor, 460, between(time, pairEnd, pairEnd + 640));
   const stride = Math.min(departureSteps.length - 1, Math.floor((time - pairEnd) / poseMs));
   shadow(ctx, x, y + 5, 60, 0.1 * alpha);
-  paint(ctx, departures[from][departureSteps[stride]], {
+  paint(ctx, departures[from].get(departureSteps[stride]), {
     x, y, scale: from === '一二' ? 1.09 : 1.07, alpha,
     pivotX: 116, pivotY: 205,
   });
@@ -168,7 +168,7 @@ function upright(ctx: CanvasRenderingContext2D, character: Character, x: number,
   const bubu = character === '布布';
   const stride = Math.floor(walkTime / 40);
   const poses = walks[character];
-  paint(ctx, poses[stride % poses.length], {
+  paint(ctx, poses.get(stride % poses.length), {
     x, y, scale, alpha, pivotX: 121, pivotY: bubu ? 222 : stepFeet[0],
     mirror: bubu,
   });
@@ -251,7 +251,7 @@ export function drawCharacterSwitch(ctx: CanvasRenderingContext2D, time: number,
     const mirror = from === '一二';
     shadow(ctx, newX, 386, 64, 0.1 * alpha);
     shadow(ctx, oldX, 386, 68, 0.1 * alpha);
-    paint(ctx, handoff[frame], { x: mirror ? 507 : 152, y: 22, pivotX: 0, pivotY: 0, scale: 1.6, alpha, mirror });
+    paint(ctx, handoff.get(frame), { x: mirror ? 507 : 152, y: 22, pivotX: 0, pivotY: 0, scale: 1.6, alpha, mirror });
   }
   if (time >= pairEnd) {
     const approach = between(time, 3_260, 3_800);

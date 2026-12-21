@@ -28,6 +28,7 @@ export interface PetPreferences {
   opacity: number;
   alwaysOnTop: boolean;
   keyProjection: boolean;
+  powerSaving?: boolean;
   headphones?: boolean;
   accessories?: Readonly<Record<string, SavedAccessoryState>>;
   devicesFacePet: boolean;
@@ -43,10 +44,13 @@ export interface AccessoryPreferenceChange {
   variant?: string;
 }
 
+// The backend updates a single accessory at a time, including legacy headphones.
+type EditablePreference = Exclude<keyof PetPreferences, 'headphones' | 'accessories'>;
+
 export type PreferenceChange =
   | {
-      [Name in keyof PetPreferences]: { kind: Name; value: PetPreferences[Name] };
-    }[keyof PetPreferences]
+      [Name in EditablePreference]: { kind: Name; value: Required<PetPreferences>[Name] };
+    }[EditablePreference]
   | { kind: 'accessory'; value: AccessoryPreferenceChange }
   | { kind: 'overFullscreen'; value: boolean };
 

@@ -82,6 +82,13 @@ const settled = ctrl.sample(2240);
 assert.equal(settled.size, 0, 'After release duration, deltas must be empty');
 assert.equal(ctrl.isAnimating, false);
 
+// No release transition should leave a sample or a pending animation.
+assert(ctrl.startPointer({ ...tug, behavior: { ...tug.behavior, release: undefined } }));
+ctrl.updatePointer({ dx: 15, dy: -20 });
+assert(ctrl.releasePointer(2500));
+assert.equal(ctrl.isAnimating, false);
+assert.equal(ctrl.sample(2500).size, 0);
+
 // Cancel (e.g. blur / lostpointercapture / switch) clears immediately
 ctrl.startPointer(tug);
 ctrl.updatePointer({ dx: 30, dy: -40 });

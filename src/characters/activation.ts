@@ -77,10 +77,6 @@ export class ActivationCoordinator {
     return this.pending?.selection ?? null;
   }
 
-  get isExiting(): boolean {
-    return this.exiting;
-  }
-
   beginExit(): void {
     this.exiting = true;
     this.pending = null;

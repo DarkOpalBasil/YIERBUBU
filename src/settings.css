@@ -240,6 +240,7 @@ h2 {
   font: inherit;
 }
 
+#power-saving-hint,
 #rest-reminder-rule {
   margin: 0 0 8px;
   color: #725347;

@@ -67,12 +67,6 @@ const palettes = {
   },
 };
 
-export type KeyboardTheme = DeviceThemeInput;
-
-function keyboardThemeKey(theme: KeyboardTheme): DeviceThemePreset {
-  return resolveDeviceTheme(theme).keyboard;
-}
-
 const punctuationCodes: Record<string, string> = {
   '`': 'Backquote', '-': 'Minus', '=': 'Equal', '[': 'BracketLeft', ']': 'BracketRight',
   ';': 'Semicolon', "'": 'Quote', ',': 'Comma', '.': 'Period', '/': 'Slash',
@@ -553,20 +547,28 @@ function drawKeycap(
 }
 
 export function createKeycapProjection(
-  key: KeyPlacement, theme: KeyboardTheme, devicesFacePet: boolean,
+  key: KeyPlacement, theme: DeviceThemeInput, devicesFacePet: boolean,
   layout: KeyboardLayout = defaultKeyboardLayout,
+  canvas = document.createElement('canvas'),
 ) {
   const { projection } = layoutFor(layout);
-  const canvas = document.createElement('canvas');
   const depth = key.height + capDepth;
   const margin = 2;
   const width = projection.a * key.width - projection.c * depth + 2 * margin;
   const height = projection.b * key.width + projection.d * depth + 2 * margin;
   const resolution = 4;
-  canvas.width = Math.ceil(width * resolution);
-  canvas.height = Math.ceil(height * resolution);
+  const pixelWidth = Math.ceil(width * resolution);
+  const pixelHeight = Math.ceil(height * resolution);
+  const sameSize = canvas.width === pixelWidth && canvas.height === pixelHeight;
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
   const ctx = canvas.getContext('2d')!;
-  const palette = palettes[keyboardThemeKey(theme)];
+  if (sameSize) {
+    ctx.resetTransform();
+    ctx.clearRect(0, 0, pixelWidth, pixelHeight);
+  }
+  const resolved = resolveDeviceTheme(theme);
+  const palette = palettes[resolved.keyboard];
   ctx.scale(resolution, resolution);
   ctx.translate(margin - projection.c * depth, margin);
   ctx.transform(projection.a, projection.b, projection.c, projection.d, 0, 0);
@@ -579,7 +581,7 @@ export function createKeycapProjection(
   ctx.textBaseline = 'middle';
   drawKeycap(ctx, key, position, palette, 0, devicesFacePet);
   const center = projection.transformPoint({ x: x + key.width / 2, y: y + key.height / 2 + 1 });
-  return { canvas, center, width, light: palette.primary };
+  return { canvas, center, width, light: resolved.projectionBeamFromKeycap ? palette.primary : undefined };
 }
 
 // The skew is always down and to the left. Round outwards in device pixels
@@ -846,10 +848,10 @@ function excludeKeys(ctx: CanvasRenderingContext2D, layer: KeyboardLayer): void 
 // Never leave the key cutouts active on vector art. WebKit can change the
 // antialiasing of a distant outline even when it misses every cutout.
 export function beginKeyboard(
-  ctx: CanvasRenderingContext2D, depths: ReadonlyMap<KeyPlacement, number>, theme: KeyboardTheme,
+  ctx: CanvasRenderingContext2D, depths: ReadonlyMap<KeyPlacement, number>, theme: DeviceThemeInput,
   devicesFacePet: boolean, layout: KeyboardLayout, backgroundBottom: (x: number) => number,
 ): KeyboardLayer | undefined {
-  const resolvedTheme = keyboardThemeKey(theme);
+  const resolvedTheme = resolveDeviceTheme(theme).keyboard;
   const layer = getKeyboardLayer(ctx, depths, resolvedTheme, devicesFacePet, layout, true);
   if (!layer) return;
   updateKeys(layer, depths);
@@ -1038,10 +1040,10 @@ function getKeyboardLayer(
 }
 
 export function drawKeyboard(
-  ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, theme: KeyboardTheme,
+  ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, theme: DeviceThemeInput,
   devicesFacePet: boolean, layout: KeyboardLayout = defaultKeyboardLayout,
 ): void {
-  const resolvedTheme = keyboardThemeKey(theme);
+  const resolvedTheme = resolveDeviceTheme(theme).keyboard;
   const cached = getKeyboardLayer(ctx, pressDepths, resolvedTheme, devicesFacePet, layout, false);
   if (!cached) {
     drawKeys(ctx, pressDepths, resolvedTheme, devicesFacePet, layout);
@@ -1055,11 +1057,11 @@ export function drawKeyboard(
 }
 
 function drawKeys(
-  ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, theme: KeyboardTheme,
+  ctx: CanvasRenderingContext2D, pressDepths: ReadonlyMap<KeyPlacement, number>, theme: DeviceThemeInput,
   devicesFacePet: boolean, layout: KeyboardLayout, parts?: Uint8Array, interior = false,
 ): void {
   const { deckWidth, deckHeight, projection, positions } = layoutFor(layout);
-  const palette = palettes[keyboardThemeKey(theme)];
+  const palette = palettes[resolveDeviceTheme(theme).keyboard];
   ctx.save();
   ctx.transform(projection.a, projection.b, projection.c, projection.d, projection.e, projection.f);
   ctx.lineJoin = 'round';

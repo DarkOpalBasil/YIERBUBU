@@ -1,8 +1,11 @@
 //! Windows media sessions. Keep WinRT calls and event unregistration off the UI thread.
+mod output;
+
+use self::output::OutputMonitor;
 use std::sync::{mpsc, Mutex};
 use tauri::{AppHandle, Emitter};
 use windows::{
-    core::{Interface, Owned, Result as WinResult, HSTRING, PWSTR},
+    core::{Result as WinResult, HSTRING},
     Foundation::{Metadata::ApiInformation, TypedEventHandler},
     Media::{
         Control::{
@@ -13,18 +16,8 @@ use windows::{
         MediaPlaybackType,
     },
     Win32::{
-        Media::Audio::{
-            eRender, AudioSessionStateActive, IAudioSessionControl, IAudioSessionControl2,
-            IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
-        },
-        System::{
-            Com::{CoCreateInstance, CLSCTX_ALL},
-            Threading::{
-                OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-                PROCESS_QUERY_LIMITED_INFORMATION,
-            },
-            WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
-        },
+        Media::Audio::{AudioSessionStateActive, IAudioSessionControl},
+        System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
     },
 };
 
@@ -58,71 +51,6 @@ fn player_id(id: &str) -> Option<&'static str> {
     }
 }
 
-// Some players (notably the Windows Store edition of CloudMusic) open an
-// output stream without publishing a media-control session. Only check active
-// render sessions. Never activate a capture client or read audio samples.
-fn session_player(session: &IAudioSessionControl) -> WinResult<Option<&'static str>> {
-    // SAFETY: the monitor owns the COM interfaces on its initialized MTA.
-    // The process handle is scoped to the query and the length is in UTF-16 units.
-    unsafe {
-        if session.GetState()? != AudioSessionStateActive {
-            return Ok(None);
-        }
-        let pid = session.cast::<IAudioSessionControl2>()?.GetProcessId()?;
-        if pid == 0 {
-            return Ok(None);
-        }
-        let process = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)?);
-        let mut path = [0u16; 1024];
-        let mut length = path.len() as u32;
-        QueryFullProcessImageNameW(
-            *process,
-            PROCESS_NAME_WIN32,
-            PWSTR(path.as_mut_ptr()),
-            &mut length,
-        )?;
-        Ok(player_id(&String::from_utf16_lossy(
-            &path[..length as usize],
-        )))
-    }
-}
-
-fn active_output(
-    devices: &IMMDeviceEnumerator,
-    watched: &[Subscription],
-) -> WinResult<Option<IAudioSessionControl>> {
-    // Enumerate all render endpoints, including non-default headphones. A device
-    // or session can disappear mid-scan without invalidating the others.
-    unsafe {
-        let outputs = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
-        for i in 0..outputs.GetCount()? {
-            let Ok(device) = outputs.Item(i) else {
-                continue;
-            };
-            let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
-                continue;
-            };
-            let Ok(list) = manager.GetSessionEnumerator() else {
-                continue;
-            };
-            for j in 0..list.GetCount().unwrap_or_default() {
-                let Ok(session) = list.GetSession(j) else {
-                    continue;
-                };
-                let Ok(Some(player)) = session_player(&session) else {
-                    continue;
-                };
-                // A paused or video session is authoritative for its own app,
-                // but must not suppress a different player on another device.
-                if !watched.iter().any(|s| s.player == player) {
-                    return Ok(Some(session));
-                }
-            }
-        }
-    }
-    Ok(None)
-}
-
 fn playing(session: &Session) -> WinResult<bool> {
     let info = session.GetPlaybackInfo()?;
     let kind = info.PlaybackType().and_then(|value| value.Value()).ok();
@@ -136,6 +64,8 @@ fn playing(session: &Session) -> WinResult<bool> {
 enum Change {
     Sessions,
     Playback,
+    Devices,
+    NewSession,
     Stop,
 }
 
@@ -190,18 +120,23 @@ fn monitor(
         let _ = send.send(Change::Sessions);
         Ok(())
     }))?;
-    let mut devices: Option<IMMDeviceEnumerator> = None;
+    let mut devices: Option<OutputMonitor> = None;
     let mut output: Option<IAudioSessionControl> = None;
     let mut watched = Vec::new();
     let mut last = None;
     let mut change = Change::Sessions;
     let result = loop {
-        if matches!(change, Change::Sessions) {
-            output = None;
-            watched = match subscribe(&manager, tx) {
-                Ok(watched) => watched,
-                Err(error) => break Err(error),
-            };
+        match change {
+            Change::Stop => break Ok(()),
+            Change::Devices => devices = None,
+            Change::Sessions => {
+                output = None;
+                watched = match subscribe(&manager, tx) {
+                    Ok(watched) => watched,
+                    Err(error) => break Err(error),
+                };
+            }
+            Change::Playback | Change::NewSession => {}
         }
         let reported = watched.iter().any(|s| playing(&s.session).unwrap_or(false));
         // Recheck just the known stream while it plays. If it stops or the
@@ -212,9 +147,9 @@ fn monitor(
             != Some(AudioSessionStateActive)
         {
             if devices.is_none() {
-                devices = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.ok();
+                devices = OutputMonitor::new(tx).ok();
             }
-            output = match devices.as_ref().map(|d| active_output(d, &watched)) {
+            output = match devices.as_mut().map(|d| d.active_output(&watched)) {
                 Some(Ok(session)) => session,
                 _ => {
                     devices = None;
@@ -223,25 +158,27 @@ fn monitor(
             };
         }
         let active = reported || output.is_some();
+        if active {
+            // Only the selected stream needs polling while a player is active.
+            devices = None;
+        }
         let just_paused = last == Some(true) && !active;
         if last != Some(active) {
             notify(active);
             last = Some(active);
         }
-        // Keep one quick recheck across a track gap, then return to idle polling.
+        // A creation notification may arrive just before the stream goes active.
         change = if reported {
             rx.recv().unwrap_or(Change::Stop)
         } else {
-            let interval_ms = if active || just_paused { 150 } else { 1000 };
+            let quick = active || just_paused || matches!(change, Change::NewSession | Change::Devices);
+            let interval_ms = if quick { 150 } else { 1000 };
             match rx.recv_timeout(std::time::Duration::from_millis(interval_ms)) {
                 Ok(event) => event,
                 Err(mpsc::RecvTimeoutError::Timeout) => Change::Playback,
                 Err(mpsc::RecvTimeoutError::Disconnected) => Change::Stop,
             }
         };
-        if matches!(change, Change::Stop) {
-            break Ok(());
-        }
     };
     let _ = manager.RemoveSessionsChanged(token);
     result

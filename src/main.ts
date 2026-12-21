@@ -305,7 +305,8 @@ async function startBearScene(
   let inputEnabled = true;
   let lowPowerMode = false;
   const cadence = new MotionCadence();
-  let adaptive = false;
+  let paceMotion = false;
+  let macWindow = false;
   const displayContext = ctx;
   let frameBuffer: HTMLCanvasElement | undefined;
   let baseOpacity = 100;
@@ -322,6 +323,7 @@ async function startBearScene(
   let musicGeneration = 0;
   let playbackTimer: number | undefined;
   let musicTimer: number | undefined;
+  let wantsMusicFrame = false;
 
   function idleEnterDuration(kind: IdleKind, character: Character): number {
     if (kind === 'headStack') {
@@ -487,8 +489,11 @@ async function startBearScene(
           }, delay);
         }).then(() => { musicAvailable = true; }).catch(console.error);
       }
-      adaptive = settings.lowPowerMode !== undefined;
-      if (!powerEvent) lowPowerMode = settings.lowPowerMode ?? false;
+      // Windows opts in through a saved preference. Only AppKit needs the
+      // visibility bridge and short occlusion grace period below.
+      macWindow = settings.lowPowerMode !== undefined;
+      paceMotion = macWindow || settings.preferences.powerSaving !== undefined;
+      if (!powerEvent) lowPowerMode = settings.lowPowerMode ?? settings.preferences.powerSaving ?? false;
       inputEnabled = settings.inputEnabled;
       if (settings.linuxInput !== undefined && settings.linuxInput !== 'wayland') {
         const buffer = document.createElement('canvas');
@@ -975,7 +980,7 @@ async function startBearScene(
     }
 
     // Leave pose deadlines and the end of each action on their original clock.
-    const interval = adaptive ? idleInterval(deskIdleFrameMs, activeIdle.kind === 'sleep', lowPowerMode) : deskIdleFrameMs;
+    const interval = paceMotion ? idleInterval(deskIdleFrameMs, activeIdle.kind === 'sleep', lowPowerMode) : deskIdleFrameMs;
     if (restReminder?.phase === 'rubbing') {
       const elapsed = now - activeIdle.startedAt;
       const titleWait = reducedMotion.matches ? Infinity : restReminderTitleFrameMs - elapsed % restReminderTitleFrameMs;
@@ -1033,7 +1038,8 @@ async function startBearScene(
     const generation = ++musicGeneration;
     if (!enabled) {
       window.clearTimeout(playbackTimer);
-      window.clearTimeout(musicTimer);
+      cancelMusicFrame();
+      wantsMusicFrame = false;
       music.reset();
       updateSceneLabel();
     }
@@ -1043,15 +1049,29 @@ async function startBearScene(
     });
   }
 
+  function cancelMusicFrame(): void {
+    if (musicTimer === undefined) return;
+    window.clearTimeout(musicTimer);
+    musicTimer = undefined;
+  }
+
+  function scheduleMusicFrame(): void {
+    if (!wantsMusicFrame || frameId !== null || musicTimer !== undefined) return;
+    musicTimer = window.setTimeout(() => {
+      musicTimer = undefined;
+      if (frameId === null) render();
+    }, 1000 / (lowPowerMode ? 15 : 30));
+  }
+
   function render(): void {
     // Settings and resize events can still arrive after the caches are released.
     if (isHidden() && exitStartedAt === null && !pendingExit) return;
-    if (musicTimer !== undefined) {
-      window.clearTimeout(musicTimer);
-      musicTimer = undefined;
-    }
+    cancelMusicFrame();
+    wantsMusicFrame = false;
     drawFrame();
     syncMusicMonitor();
+    // Continuous motion owns the redraw until its final frame.
+    if (previousTime === 0) scheduleMusicFrame();
     syncPassThroughHover();
     if (frameBuffer) {
       if (canvasProjections.length) {
@@ -1317,12 +1337,7 @@ async function startBearScene(
       const strength = canSway ? music.amount(now) : 0;
       const pose = strength > 0 ? musicPose(character, music.seconds(now), strength, typingReady,
         mouseSwing, sweatMotion?.opacity ?? 0) : undefined;
-      if (canSway && (music.active || pose)) {
-        musicTimer = window.setTimeout(() => {
-          musicTimer = undefined;
-          if (frameId === null) render();
-        }, 1000 / (lowPowerMode ? 15 : 30));
-      }
+      wantsMusicFrame = canSway && (music.active || pose !== undefined);
       hitRegions = runtimeHost.draw(ctx, buildFrame({ sweat: sweatMotion, deskIdle, cleanFrame: true, music: pose }));
       drawMouseClickEffects(ctx, mouseClickEffects, pinkMouse, now, scene.width);
       return;
@@ -1869,7 +1884,7 @@ async function startBearScene(
       previousTime = 0;
       return;
     }
-    if (adaptive && !cadence.due(time, lowPowerMode)) {
+    if (paceMotion && !cadence.due(time, lowPowerMode)) {
       scheduleMotion();
       return;
     }
@@ -1921,6 +1936,7 @@ async function startBearScene(
     } else {
       previousTime = 0;
       if (exitStartedAt === null && !pendingExit && !isHidden()) {
+        scheduleMusicFrame();
         scheduleTypingIdle();
         if (!activeIdle && !idleExit && !pendingSleep && !headphones.isTransitioning()) {
           scheduleIdleTick(performance.now());
@@ -2631,6 +2647,15 @@ async function startBearScene(
       clearMouseClickEffects();
     });
     void petWindow.listen<PetPreferences>('pet-preferences', ({ payload }) => {
+      if (payload.powerSaving !== undefined && payload.powerSaving !== lowPowerMode) {
+        lowPowerMode = payload.powerSaving;
+        cadence.reset();
+        if (musicTimer !== undefined) {
+          cancelMusicFrame();
+          scheduleMusicFrame();
+        }
+        if (activeIdle) scheduleIdleTick(performance.now());
+      }
       setBaseOpacity(payload.opacity);
       if (workstation.devicesFacePet !== payload.devicesFacePet) {
         workstation.devicesFacePet = payload.devicesFacePet;
@@ -2663,7 +2688,7 @@ async function startBearScene(
       nativeReveal = false;
       syncVisibility();
     });
-    if (adaptive) {
+    if (macWindow) {
       // AppKit can expose the pet before WebKit delivers visibilitychange.
       // Bridge only that gap. An explicit hide always takes precedence.
       void petWindow.listen<boolean>('pet-exposed', ({ payload }) => {
@@ -2789,7 +2814,7 @@ async function startBearScene(
       // WebKit may briefly occlude a window during a Space transition.
       // Drop scratch buffers immediately, but keep the released keyboard
       // warm through a short occlusion. Explicit hide always frees it.
-      const transient = adaptive && windowVisible;
+      const transient = macWindow && windowVisible;
       runtimeHost.releaseLayers(transient);
       if (transient) hiddenLayerTimer = window.setTimeout(() => runtimeHost.releaseLayers(false), 3000);
       return;
@@ -2817,7 +2842,7 @@ async function startBearScene(
       resizeCanvas();
     }, { once: true });
   }
-  if (adaptive) watchPixelRatio();
+  if (macWindow) watchPixelRatio();
   if (startupSelection && restoreExternal) {
     const outcome = await activation.request(startupSelection, {
       skipCommit: true,

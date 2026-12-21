@@ -76,6 +76,10 @@
           <section aria-labelledby="interaction-title">
             <h2 id="interaction-title">交互</h2>
             <label class="switch-row">按键投影<input type="checkbox" name="keyProjection"></label>
+            <div id="power-saving" hidden>
+              <label class="switch-row">省电模式<input type="checkbox" name="powerSaving" aria-describedby="power-saving-hint"></label>
+              <p id="power-saving-hint">降低交互、听歌和待机动画的帧率，保持原有清晰度。</p>
+            </div>
             <label class="switch-row">
               键鼠方向
               <select id="device-direction">

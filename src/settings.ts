@@ -47,6 +47,8 @@ const ranges = (['scale', 'opacity'] as const).map((kind) => ({
 }));
 const deviceDirection = document.querySelector<HTMLSelectElement>('#device-direction')!;
 const keyboardLayout = document.querySelector<HTMLSelectElement>('#keyboard-layout')!;
+const powerSaving = document.querySelector<HTMLDivElement>('#power-saving')!;
+const powerSavingInput = powerSaving.querySelector<HTMLInputElement>('input')!;
 const autostartInput = document.querySelector<HTMLInputElement>('#autostart')!;
 const autostartGameModeRow = document.querySelector<HTMLDivElement>('#autostart-game-mode-row')!;
 const autostartGameModeInput = document.querySelector<HTMLInputElement>('#autostart-game-mode')!;
@@ -552,6 +554,7 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
     ? preferences.keyboardLayout : defaultKeyboardLayout;
   updateModeSelect.value = isUpdateMode(preferences.updateMode) ? preferences.updateMode : 'manual';
   macosOverFullscreen.hidden = overFullscreen === undefined;
+  powerSaving.hidden = preferences.powerSaving === undefined;
   for (const input of form.querySelectorAll<HTMLInputElement>('input[type="radio"], input[type="checkbox"]')) {
     if (
       input === autostartInput
@@ -706,9 +709,8 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
     case 'character':
       return { kind: 'character', value: input.value === '布布' ? '布布' : '一二' };
     case 'alwaysOnTop':
-      return { kind: 'alwaysOnTop', value: input.checked };
     case 'keyProjection':
-      return { kind: 'keyProjection', value: input.checked };
+    case 'powerSaving':
     case 'overFullscreen':
       return { kind: input.name, value: input.checked };
   }
@@ -825,6 +827,9 @@ form.addEventListener('change', (event) => {
   }
   saving = saving.then(async () => {
     const ok = await savePreference(change);
+    if (!ok && change.kind === 'powerSaving' && powerSavingInput.checked === change.value) {
+      powerSavingInput.checked = !change.value;
+    }
     if (ok && change.kind === 'updateMode' && change.value === 'auto') {
       void runUpdateCheck();
     }

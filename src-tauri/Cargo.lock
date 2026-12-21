@@ -5433,6 +5433,7 @@ dependencies = [
  "webkit2gtk",
  "webview2-com",
  "windows",
+ "windows-core",
  "wry",
  "x11-dl",
  "zbus",

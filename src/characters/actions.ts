@@ -169,22 +169,38 @@ export function summarizeMemberCapabilities(member: MemberInfo): {
   };
 }
 
+function pickByWeight(entries: readonly RandomActionBinding[], rng: () => number): RandomActionBinding | undefined {
+  if (!entries.length) return undefined;
+  const totalWeight = entries.reduce((sum, entry) => sum + entry.weight, 0);
+  let draw = rng() * totalWeight;
+  for (const entry of entries) {
+    draw -= entry.weight;
+    if (draw < 0) return entry;
+  }
+  return entries[entries.length - 1];
+}
+
+function bindMember(runtime: PackRuntime, memberId: string) {
+  const member = runtime.members.find((m) => m.id === memberId);
+  if (!member) throw new Error(`Member "${memberId}" not found in pack "${runtime.id}"`);
+  return {
+    ref: { packId: runtime.id, memberId },
+    index: indexMemberActions(member, runtime.handoffs),
+  };
+}
+
 export class ActionRegistry {
-  private currentRef: CharacterRef;
-  private currentIndex: MemberActionIndex;
+  private current: ReturnType<typeof bindMember>;
   private revision = 1;
   private readonly cooldownUntil = new Map<string, number>();
-  private lastRandomAttemptAt = new Map<string, number>();
+  private readonly lastRandomAttemptAt = new Map<string, number>();
 
   constructor(runtime: PackRuntime, memberId: string) {
-    const member = runtime.members.find((m) => m.id === memberId);
-    if (!member) throw new Error(`Member "${memberId}" not found in pack "${runtime.id}"`);
-    this.currentRef = { packId: runtime.id, memberId: member.id };
-    this.currentIndex = indexMemberActions(member, runtime.handoffs);
+    this.current = bindMember(runtime, memberId);
   }
 
   get ref(): CharacterRef {
-    return this.currentRef;
+    return this.current.ref;
   }
 
   get version(): number {
@@ -192,7 +208,7 @@ export class ActionRegistry {
   }
 
   get index(): MemberActionIndex {
-    return this.currentIndex;
+    return this.current.index;
   }
 
   /**
@@ -200,10 +216,7 @@ export class ActionRegistry {
    * cooldowns, and late events carrying an older version or ref.
    */
   bind(runtime: PackRuntime, memberId: string): number {
-    const member = runtime.members.find((m) => m.id === memberId);
-    if (!member) throw new Error(`Member "${memberId}" not found in pack "${runtime.id}"`);
-    this.currentRef = { packId: runtime.id, memberId: member.id };
-    this.currentIndex = indexMemberActions(member, runtime.handoffs);
+    this.current = bindMember(runtime, memberId);
     this.cooldownUntil.clear();
     this.lastRandomAttemptAt.clear();
     this.revision++;
@@ -211,47 +224,47 @@ export class ActionRegistry {
   }
 
   isEventCurrent(version: number, ref: CharacterRef): boolean {
-    return version === this.revision && sameCharacterRef(ref, this.currentRef);
+    return version === this.revision && sameCharacterRef(ref, this.ref);
   }
 
   hasAction(actionId: string): boolean {
-    return this.currentIndex.actionsById.has(actionId);
+    return this.index.actionsById.has(actionId);
   }
 
   getAction(actionId: string): ActionRegistration | undefined {
-    return this.currentIndex.actionsById.get(actionId);
+    return this.index.actionsById.get(actionId);
   }
 
   // --- Pointer gestures ---
   hasAnyPointerGesture(): boolean {
-    return this.currentIndex.pointer.length > 0;
+    return this.index.pointer.length > 0;
   }
 
   hasPointerArea(area: string): boolean {
-    return this.currentIndex.pointerAreas.has(area);
+    return this.index.pointerAreas.has(area);
   }
 
   matchPointerGesture(area: string, gesture: PointerGestureKind): ActionRegistration | undefined {
-    return this.currentIndex.pointer.find((entry) => entry.area === area && entry.gesture === gesture)?.action;
+    return this.index.pointer.find((entry) => entry.area === area && entry.gesture === gesture)?.action;
   }
 
   // --- Menu actions ---
   menuActions(): readonly MenuActionBinding[] {
-    return this.currentIndex.menu;
+    return this.index.menu;
   }
 
   findMenuAction(actionId: string): MenuActionBinding | undefined {
-    return this.currentIndex.menu.find((entry) => entry.id === actionId);
+    return this.index.menu.find((entry) => entry.id === actionId);
   }
 
   // --- Idle actions (independent of random actions) ---
   hasIdleActions(): boolean {
-    return this.currentIndex.idle.length > 0;
+    return this.index.idle.length > 0;
   }
 
   nextIdleDueAt(lastActivityAt: number, afterElapsedMs = 0): number {
     let earliest = Infinity;
-    for (const entry of this.currentIndex.idle) {
+    for (const entry of this.index.idle) {
       if (entry.afterMs >= afterElapsedMs) {
         const dueAt = lastActivityAt + entry.afterMs;
         if (dueAt < earliest) earliest = dueAt;
@@ -265,7 +278,7 @@ export class ActionRegistry {
     predicate?: (binding: IdleActionBinding) => boolean,
   ): IdleActionBinding | undefined {
     let best: IdleActionBinding | undefined;
-    for (const entry of this.currentIndex.idle) {
+    for (const entry of this.index.idle) {
       if (idleElapsedMs < entry.afterMs) continue;
       if (predicate && !predicate(entry)) continue;
       if (!best || entry.priority > best.priority || (entry.priority === best.priority && entry.afterMs > best.afterMs)) {
@@ -277,21 +290,22 @@ export class ActionRegistry {
 
   // --- Random actions (independent of idle actions) ---
   hasRandomActions(): boolean {
-    return this.currentIndex.random.length > 0;
+    return this.index.random.length > 0;
+  }
+
+  private randomDueAt(entry: RandomActionBinding, baselineMs: number): number {
+    if (entry.weight <= 0 || entry.chance <= 0) return Infinity;
+    const lastAttempt = this.lastRandomAttemptAt.get(entry.action.id) ?? baselineMs;
+    const cooldownEnd = this.cooldownUntil.get(entry.action.id) ?? -Infinity;
+    return Math.max(lastAttempt + entry.intervalMs, cooldownEnd);
   }
 
   nextRandomCheckAt(nowMs: number, baselineMs: number): number {
-    if (!this.currentIndex.random.length) return Infinity;
     let earliest = Infinity;
-    for (const entry of this.currentIndex.random) {
-      if (entry.weight <= 0 || entry.chance <= 0) continue;
-      const lastAttempt = this.lastRandomAttemptAt.get(entry.action.id);
-      const nextByInterval = (lastAttempt ?? baselineMs) + entry.intervalMs;
-      const nextByCooldown = this.cooldownUntil.get(entry.action.id) ?? -Infinity;
-      const due = Math.max(nextByInterval, nextByCooldown, nowMs);
-      if (due < earliest) earliest = due;
+    for (const entry of this.index.random) {
+      earliest = Math.min(earliest, this.randomDueAt(entry, baselineMs));
     }
-    return earliest;
+    return Math.max(nowMs, earliest);
   }
 
   /**
@@ -304,15 +318,10 @@ export class ActionRegistry {
     rng: () => number,
     predicate?: (binding: RandomActionBinding) => boolean,
   ): RandomActionBinding | undefined {
-    if (!this.currentIndex.random.length) return undefined;
+    if (!this.index.random.length) return undefined;
     const dueCandidates: RandomActionBinding[] = [];
-    for (const entry of this.currentIndex.random) {
-      if (entry.weight <= 0 || entry.chance <= 0) continue;
-      const cooldownEnd = this.cooldownUntil.get(entry.action.id) ?? -Infinity;
-      if (nowMs < cooldownEnd) continue;
-      const lastAttempt = this.lastRandomAttemptAt.get(entry.action.id);
-      const nextIntervalAt = (lastAttempt ?? baselineMs) + entry.intervalMs;
-      if (nowMs < nextIntervalAt) continue;
+    for (const entry of this.index.random) {
+      if (nowMs < this.randomDueAt(entry, baselineMs)) continue;
       if (predicate && !predicate(entry)) continue;
       dueCandidates.push(entry);
     }
@@ -322,23 +331,9 @@ export class ActionRegistry {
       this.lastRandomAttemptAt.set(entry.action.id, nowMs);
     }
 
-    const passed: RandomActionBinding[] = [];
-    for (const entry of dueCandidates) {
-      if (rng() < entry.chance) passed.push(entry);
-    }
-    if (!passed.length) return undefined;
-
-    const totalWeight = passed.reduce((sum, entry) => sum + entry.weight, 0);
-    let draw = rng() * totalWeight;
-    let chosen = passed[passed.length - 1];
-    for (const entry of passed) {
-      draw -= entry.weight;
-      if (draw < 0) {
-        chosen = entry;
-        break;
-      }
-    }
-    if (chosen.cooldownMs > 0) {
+    const passed = dueCandidates.filter((entry) => rng() < entry.chance);
+    const chosen = pickByWeight(passed, rng);
+    if (chosen && chosen.cooldownMs > 0) {
       this.cooldownUntil.set(chosen.action.id, nowMs + chosen.cooldownMs);
     }
     return chosen;
@@ -352,39 +347,24 @@ export class ActionRegistry {
     rng: () => number,
     predicate?: (binding: RandomActionBinding) => boolean,
   ): RandomActionBinding | undefined {
-    const eligible = this.currentIndex.random.filter(
+    const eligible = this.index.random.filter(
       (entry) => entry.weight > 0 && (!predicate || predicate(entry)),
     );
-    if (!eligible.length) return undefined;
-    const totalWeight = eligible.reduce((sum, entry) => sum + entry.weight, 0);
-    let draw = rng() * totalWeight;
-    for (const entry of eligible) {
-      draw -= entry.weight;
-      if (draw < 0) return entry;
-    }
-    return eligible[eligible.length - 1];
-  }
-
-  recordCooldown(actionId: string, nowMs: number, cooldownMs?: number): void {
-    const entry = this.currentIndex.random.find((r) => r.action.id === actionId);
-    const duration = cooldownMs ?? entry?.cooldownMs ?? 0;
-    if (duration > 0) {
-      this.cooldownUntil.set(actionId, nowMs + duration);
-    }
+    return pickByWeight(eligible, rng);
   }
 
   // --- Rest reminder hooks ---
   restReminderStartAction(): ActionRegistration | undefined {
-    return this.currentIndex.restReminderStart;
+    return this.index.restReminderStart;
   }
 
   restReminderAcknowledgeAction(): ActionRegistration | undefined {
-    return this.currentIndex.restReminderAcknowledge;
+    return this.index.restReminderAcknowledge;
   }
 
   // --- Lifecycle & directional handoff plans (zero-registration => instant, no lock) ---
   planEntrance(): TransitionPlan<ActionRegistration> {
-    const action = this.currentIndex.entrance;
+    const action = this.index.entrance;
     if (!action) return { animate: false, durationMs: 0, lockInput: false };
     return {
       animate: true,
@@ -395,7 +375,7 @@ export class ActionRegistry {
   }
 
   planHandoff(fromMemberId: string, toMemberId: string): TransitionPlan<Handoff> {
-    const handoff = this.currentIndex.handoffsByDirection.get(directionKey(fromMemberId, toMemberId));
+    const handoff = this.index.handoffsByDirection.get(directionKey(fromMemberId, toMemberId));
     if (!handoff) return { animate: false, durationMs: 0, lockInput: false };
     return {
       animate: true,
@@ -410,7 +390,7 @@ export class ActionRegistry {
   }
 
   planExit(): TransitionPlan<ActionRegistration> {
-    const action = this.currentIndex.exit;
+    const action = this.index.exit;
     if (!action) return { animate: false, durationMs: 0, lockInput: false };
     return {
       animate: true,
