@@ -227,7 +227,7 @@ C1 产出一份可供作者使用的格式规范及正反样本。Rust 与前端
 - [x] **A1 固定画面、命中和时序基线**。已新增 [check-character-rendering.mjs](../scripts/check-character-rendering.mjs)，支持按 Git SHA 或目录对比参考与当前 `src/`，固定 DPR=1、视口、随机种子与定时器。覆盖 V1（4 宽 × 2 角色 × 4 布局 × 2 朝向 × 4 姿态 = 256 帧）及 V2（入场、双向交班及停帧边界、退场全部 #3–#23 姿态及停帧边界、揉头、八向捏脸、揉脸与休息提醒、伸懒腰、摸鱼、全部桌面待机与道具 = 348 帧，共 604 帧、274 组命中区域 / 103,572 个探针、154 项时序校验）。自比零差异，`--self-test` 已验证颜色、命中区域、交班停帧三类扰动检出与恢复通过，失败时自动输出 `reference.png`、`current.png`、`diff.png` 及 `failure.json`。
 - [x] **A2 建立资源基线**。已新增 [measure-resource-baseline.mjs](../scripts/measure-resource-baseline.mjs)，固定 Linux x86_64 WSL + HeadlessChrome/156.0.0.0（生产 Vite 构建浏览器预览模式），完成 3 轮冷启动、静坐、连续打字、双向交班、10 次隐藏恢复与静置回落采样，记录进程树 RSS、CDP JSHeap/DOM/事件监听器/定时器及逐帧耗时 p50/p95/max 波动区间（见第 8 节；原生 Tauri/WebView 进程口径留待对应桌面平台在 F1/F2 补采）。
 
-**A1 参考基线说明**：原调研基线 `928c139` 之后，`main` 合并了 PR #43 动画优化及修复（`aacfdcbb6a1801f0bf1b1790a112e5c480f4cd0b`），因此当前 A1 参考 SHA 已更新为 `aacfdcbb6a1801f0bf1b1790a112e5c480f4cd0b`。脚本可直接传 `--ref <sha>` 自动通过 `git archive` 导出只读参考副本，无需手动切工作区。
+**A1 参考基线**随布布接班跳入动画更新，从 `aacfdcb` 调整为 [`feba2c5`](https://github.com/RedIce007/YIERBUBU/commit/feba2c5067f605adeb4db26e51092bfa830d330d)。本地验证与 [Ubuntu 工作流](../.github/workflows/character-plugins.yml) 使用相同的固定提交。脚本通过 `git archive` 导出参考副本，逐像素比较画面，并检查命中区域和停帧时序。
 
 ### B · 让内置角色先通过统一接口
 
@@ -314,14 +314,15 @@ find "$out_dir" -iname '*.webp' -print
 git diff --check
 
 # A1 角色渲染、命中与停帧基线（需本机 Chromium/Chrome 或 Playwright Chromium，可用 --browser 指定）
+render_ref=feba2c5067f605adeb4db26e51092bfa830d330d
 # 全量对照预期输出：PASS character rendering (full): 604 frames (V1=256, V2=348), 274 hit areas (103572 probes), 154 timing checks, 0 RGBA/hit/timing diffs
-node scripts/check-character-rendering.mjs --ref aacfdcbb6a1801f0bf1b1790a112e5c480f4cd0b --mode full
+node scripts/check-character-rendering.mjs --ref "$render_ref" --mode full
 # 通过 PackRuntime 适配层全量对照基线（验证 B2/B4）
-node scripts/check-character-rendering.mjs --ref aacfdcbb6a1801f0bf1b1790a112e5c480f4cd0b --mode full --via-runtime
+node scripts/check-character-rendering.mjs --ref "$render_ref" --mode full --via-runtime
 # 快速日常对照（444 帧，~6s）
-node scripts/check-character-rendering.mjs --ref aacfdcbb6a1801f0bf1b1790a112e5c480f4cd0b --mode quick
+node scripts/check-character-rendering.mjs --ref "$render_ref" --mode quick
 # 基线自比 + 颜色/命中/停帧三类扰动检出与恢复验证
-node scripts/check-character-rendering.mjs --ref aacfdcbb6a1801f0bf1b1790a112e5c480f4cd0b --mode full --self-test
+node scripts/check-character-rendering.mjs --ref "$render_ref" --mode full --self-test
 
 # A2 / V7 浏览器模式资源与帧耗时基线（生产构建 + HeadlessChrome + Linux /proc VmRSS + CDP 指标）
 node scripts/measure-resource-baseline.mjs --rounds 3 --profile a2

@@ -86,9 +86,10 @@ jobs:
           rm -rf "$out_dir"
 
       - name: Run A1 full rendering/hit/timing baseline via PackRuntime
+        # Pinned artwork includes Bubu's revised handoff hops. Keep pixel comparisons exact.
         run: >-
           node scripts/check-character-rendering.mjs
-          --ref aacfdcbb6a1801f0bf1b1790a112e5c480f4cd0b
+          --ref feba2c5067f605adeb4db26e51092bfa830d330d
           --mode full
           --via-runtime
 
