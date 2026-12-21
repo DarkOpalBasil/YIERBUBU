@@ -15,12 +15,22 @@ const pairStart = 1_540;
 const pairEnd = 2_980;
 const pairFade = 115;
 const poseMs = 90;
-const hopTravel = [0, 0.18, 0.37, 0.62, 0.87, 1, 1, 1, 1];
+const yierHopTravel = [0, 0.18, 0.37, 0.62, 0.87, 1, 1, 1, 1];
 const hopLift = [0, 0, 10, 20, 13, 0, 0, 0];
 const lastPairFrame = handoff.length - 1;
 const floor = 387;
 
-const hops = { 一二: yierHop, 布布: bubuHop };
+// 布布的两跳各 800 ms，第一跳从画外开始，第二跳的收势与击掌淡入重叠。
+const hops = {
+  一二: {
+    poses: yierHop, start: 100, frameMs: poseMs, startX: -75, landingX: 139,
+    pivotX: 101, pivotY: 228, scale: 1.08,
+  },
+  布布: {
+    poses: bubuHop, start: 0, frameMs: 100, startX: -50, landingX: 155,
+    pivotX: 115, pivotY: 229, scale: 1.26,
+  },
+};
 const walks = { 一二: yierWalk, 布布: bubuWalk };
 const departures = { 一二: yierLeave, 布布: bubuLeave };
 // 离场共走两个六步循环，第二轮用眨眼姿态替换第 4、5 步。
@@ -93,13 +103,13 @@ function paint(ctx: CanvasRenderingContext2D, source: SwitchPose, {
       coat.addColorStop(1, '#dca68a');
       ctx.fillStyle = coat;
     } else {
-      ctx.fillStyle = pose.warm ? colors.布布.fur : '#dca68b';
+      ctx.fillStyle = '#dca68b';
     }
     ctx.fill(pose.brown, 'evenodd');
   }
   fillPart(ctx, pose.blush, colors.一二.blush);
-  fillPart(ctx, pose.cheek, pose.warm ? colors.布布.blush : '#f9c286');
-  fillPart(ctx, pose.mouth, pose.badge ? '#ff9393' : '#ff9797');
+  fillPart(ctx, pose.cheek, '#f9c286');
+  fillPart(ctx, pose.mouth, pose.mouthColor ?? (pose.badge ? '#ff9393' : '#ff9797'));
   fillPart(ctx, pose.gold, pose.badge ? '#fddc77' : '#ffe479');
   fillPart(ctx, pose.bag, '#feadd1');
   if (pose.badge) {
@@ -121,16 +131,22 @@ function shadow(ctx: CanvasRenderingContext2D, x: number, y: number, radius: num
   ctx.restore();
 }
 
-function drawHop(ctx: CanvasRenderingContext2D, character: Character, elapsed: number,
-  x0: number, x1: number, alpha: number,
-): void {
-  // 两次跳跃各有八个姿态。落地后保持位置，直到下一跳或击掌。
-  const tick = elapsed / poseMs;
-  const index = Math.min(Math.floor(tick), hopLift.length - 1);
-  const x = mix(x0, x1, mix(hopTravel[index], hopTravel[index + 1], tick - index));
+function drawHop(ctx: CanvasRenderingContext2D, character: Character, time: number, targetX: number, alpha: number): void {
+  const { poses, start, frameMs, startX, landingX, pivotX, pivotY, scale } = hops[character];
+  const elapsed = time - start;
+  if (elapsed < 0) return;
+  const duration = poses.length * frameMs;
+  const second = elapsed >= duration;
+  const tick = (second ? elapsed - duration : elapsed) / frameMs;
+  const index = Math.min(Math.floor(tick), poses.length - 1);
+  // 布布的原画已包含腾空和落地回摆，只在微蹲至触地之间推进水平位置。
+  const progress = character === '布布'
+    ? between(tick, 1, 5)
+    : mix(yierHopTravel[index], yierHopTravel[index + 1], tick - index);
+  const x = second ? mix(landingX, targetX, progress) : mix(startX, landingX, progress);
   const lift = hopLift[index];
   shadow(ctx, x, floor + 4, 58 - lift * 0.7, (0.13 - lift * 0.002) * alpha);
-  paint(ctx, hops[character].get(index), { x, y: floor, pivotX: 101, pivotY: 228, scale: 1.08, alpha });
+  paint(ctx, poses.get(index), { x, y: floor, pivotX, pivotY, scale, alpha });
 }
 
 function drawJumpOff(ctx: CanvasRenderingContext2D, time: number, character: Character, landingX: number, alpha: number): void {
@@ -242,8 +258,7 @@ export function drawCharacterSwitch(ctx: CanvasRenderingContext2D, time: number,
   const meetOut = between(time, pairEnd, pairEnd + 110);
   if (time < pairStart + pairFade) {
     if (offChair) drawJumpOff(ctx, time, from, oldX, 1 - meetIn);
-    if (time >= 820) drawHop(ctx, to, time - 820, 139, newX, 1 - meetIn);
-    else if (time >= 100) drawHop(ctx, to, time - 100, -75, 139, 1 - meetIn);
+    drawHop(ctx, to, time, newX, 1 - meetIn);
   }
   if (time >= pairStart && time < pairEnd + 110) {
     const alpha = meetIn * (1 - meetOut);

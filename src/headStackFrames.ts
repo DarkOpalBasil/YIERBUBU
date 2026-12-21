@@ -65,8 +65,14 @@ const torsos = [
   halfPressedTorso,
   new Path2D('M81 247 Q76 229 89 217 L170 215 Q186 228 183 242 M90 243 L92 230 M164 243 L161.5 235'),
 ];
-const nearEar = new Path2D('M-12 -3 C-5 -20 14 -13 13 0 Q13 7 4 12');
-const innerEar = new Path2D('M-10 0 C-2 -13 14 -6 0 11 Q-4 5 -10 0');
+// 布布右耳的第六帧比首帧向右偏半个像素。
+const bubuEarX = [166, 166, 168, 166, 168, 166.5];
+// 右耳外弧沿耳心向外偏移 5，沿用头部的 3.6 线宽，留出约 3.2 的浅棕色间隙。
+const nearEar = new Path2D(
+  'M-12.8 -3.5 C-9.5 -8.1 -4.4 -11.2 0.75 -11.35 C6 -11.5 10.95 -7.65 11.4 -1.35 '
+  + 'C11.8 4.1 9.6 9.1 5.6 13',
+);
+const innerEar = new Path2D('M-9.5 0.5 C-5 -7 5.8 -9.5 6.4 -1 Q6.84 5.2 1.5 10 Q-3 4.5 -9.5 0.5Z');
 const collar = new Path2D('M-9 -1 C-12 6 -5 13 0 7 C6 12 12 8 9 -1Z');
 const smile = new Path2D('M-6 -1 Q-4 3 0 -0.5 Q4 3 6 -1');
 const tongue = new Path2D('M-5 2 C-7 13 -4 17 2 17 C9 17 6 7 5 2 Q2 3 0 0 Q-2 3 -5 2Z');
@@ -189,8 +195,7 @@ function drawTop(ctx: Ctx, guest: Character, i: number, frame: number): void {
     oval(ctx, deep ? 168 : 167, earY, 14.2, 13.6, 0.35);
   } else {
     ctx.save();
-    const earX = frame === 5 ? 166.5 : [166, 166, 168, 166, 168][i];
-    ctx.translate(earX, earY);
+    ctx.translate(bubuEarX[frame], earY);
     paint(ctx, nearEar, fur);
     ctx.fillStyle = ink;
     ctx.fill(innerEar);
