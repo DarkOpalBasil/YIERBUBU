@@ -117,17 +117,51 @@ function drawSquircleCup(ctx: CanvasRenderingContext2D, x: number, y: number, w:
   ctx.roundRect(x - w / 2, y - h / 2, w, h, Math.min(r, w / 2, h / 2));
 }
 
+function cupParams(g: ReturnType<typeof headbandGeo>, spread: number, t: number, side: -1 | 1) {
+  if (side === -1) {
+    return {
+      near: t,
+      cupX: mix(41.5, headMirrorWidth - 192.5, t) - spread * 9,
+      cupY: mix(100.5, 100.0, t),
+      join: g.lJoin,
+      hasCrown: false,
+    };
+  }
+  return {
+    near: 1 - t,
+    cupX: mix(192.5, headMirrorWidth - 41.5, t) + spread * 9,
+    cupY: mix(100.0, 100.5, t),
+    join: g.rJoin,
+    hasCrown: true,
+  };
+}
+
 export function drawAirPodsMaxHeadband(
   ctx: CanvasRenderingContext2D,
   color: AirPodsMaxColor,
   spread = 0,
   turn = 0,
+  farCupBehind = 0,
 ): void {
   const pal = airpodsMaxPalettes[color];
-  const g = headbandGeo(spread, turn);
+  const t = clamp(turn, 0, 1);
+  const g = headbandGeo(spread, t);
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+
+  // 抬起或歪头时为顶端留出画布边距，保持横梁与两侧耳罩的接点不动。
+  const top = g.cy - g.ry - 6.5;
+  const anchorY = g.lJoin.y;
+  const local = ctx.getTransform();
+  const edge = local.b * g.cx + local.d * top + local.f - Math.abs(local.b) * 18;
+  ctx.save();
+  if (local.d > 0 && edge < local.d) {
+    const fit = Math.max(0.75, 1 - (local.d - edge) / (local.d * (anchorY - top)));
+    ctx.translate(0, anchorY);
+    ctx.scale(1, fit);
+    ctx.translate(0, -anchorY);
+  }
 
   ctx.beginPath();
   ctx.ellipse(g.cx, g.cy, g.rx, g.ry, 0, g.startA, g.endA, false);
@@ -172,6 +206,14 @@ export function drawAirPodsMaxHeadband(
   ctx.lineWidth = 1.75;
   ctx.globalAlpha *= 0.72;
   ctx.stroke();
+  ctx.restore();
+
+  // 捏脸等需要把远侧耳罩让位到脸后的场景，先在脸后补全远侧耳罩。
+  if (farCupBehind > 0) {
+    const farSide: -1 | 1 = t <= 0.5 ? -1 : 1;
+    const c = cupParams(g, spread, t, farSide);
+    drawTurnableCup(ctx, pal, farSide, c.near, c.cupX, c.cupY, c.join, spread, false, c.hasCrown);
+  }
   ctx.restore();
 }
 
@@ -388,24 +430,25 @@ export function drawAirPodsMaxCups(
   spread = 0,
   showShadow = true,
   turn = 0,
+  farCupBehind = 0,
 ): void {
   const pal = airpodsMaxPalettes[color];
   const t = clamp(turn, 0, 1);
   const g = headbandGeo(spread, t);
+  const farSide: -1 | 1 = t <= 0.5 ? -1 : 1;
+  const nearSide: -1 | 1 = farSide === -1 ? 1 : -1;
+  const farFrontAlpha = 1 - clamp(farCupBehind, 0, 1);
 
-  const lCupX = mix(41.5, headMirrorWidth - 192.5, t) - spread * 9;
-  const rCupX = mix(192.5, headMirrorWidth - 41.5, t) + spread * 9;
-  const lCupY = mix(100.5, 100.0, t);
-  const rCupY = mix(100.0, 100.5, t);
-
-  const nearL = t;
-  const nearR = 1 - t;
-
-  if (nearL <= nearR) {
-    drawTurnableCup(ctx, pal, -1, nearL, lCupX, lCupY, g.lJoin, spread, showShadow, false);
-    drawTurnableCup(ctx, pal, 1, nearR, rCupX, rCupY, g.rJoin, spread, showShadow, true);
-  } else {
-    drawTurnableCup(ctx, pal, 1, nearR, rCupX, rCupY, g.rJoin, spread, showShadow, true);
-    drawTurnableCup(ctx, pal, -1, nearL, lCupX, lCupY, g.lJoin, spread, showShadow, false);
+  if (farFrontAlpha > 0.001) {
+    const far = cupParams(g, spread, t, farSide);
+    const fade = farFrontAlpha < 1;
+    if (fade) {
+      ctx.save();
+      ctx.globalAlpha *= farFrontAlpha;
+    }
+    drawTurnableCup(ctx, pal, farSide, far.near, far.cupX, far.cupY, far.join, spread, showShadow, far.hasCrown);
+    if (fade) ctx.restore();
   }
+  const near = cupParams(g, spread, t, nearSide);
+  drawTurnableCup(ctx, pal, nearSide, near.near, near.cupX, near.cupY, near.join, spread, showShadow, near.hasCrown);
 }

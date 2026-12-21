@@ -711,7 +711,8 @@ export function drawCheekPinchFrame(
   };
 
   const resolvedHpColor = headphones === EARPODS_MODEL_ID ? null : headphones;
-  if (resolvedHpColor) drawPinchHp(() => drawHeadphoneBand(ctx, resolvedHpColor, 0, 0, hitArea.transform));
+  const farCupBehind = smoothStep(easeAmount / 0.25);
+  if (resolvedHpColor) drawPinchHp(() => drawHeadphoneBand(ctx, resolvedHpColor, 0, 0, hitArea.transform, farCupBehind));
   if (isBubu) {
     drawBubuLeftEar(ctx, leftEarPt.x, leftEarPt.y, leftEarTilt, leftEarScale);
   } else {
@@ -817,7 +818,7 @@ export function drawCheekPinchFrame(
 
   drawPinchMouth(ctx, character, warp, easeAmount, headRot, mouthPos);
 
-  if (resolvedHpColor) drawPinchHp(() => drawHeadphoneCups(ctx, resolvedHpColor));
+  if (resolvedHpColor) drawPinchHp(() => drawHeadphoneCups(ctx, resolvedHpColor, 0, true, 0, farCupBehind));
   if (headphones === EARPODS_MODEL_ID) {
     ctx.restore();
     drawWornEarPods(ctx, bodyMatrix, headLocalMatrix, { leftEar: leftEarPt, rightEar: rightEarPt }, 0, lEyeWorld.x);
