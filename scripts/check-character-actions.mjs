@@ -367,10 +367,10 @@ for (let mask = 0; mask < 8; mask++) {
   const reg = new ActionRegistry(builtin, 'yier');
   function checkRandomHeadStack() {
     assert.deepEqual(reg.index.menu.filter(m => m.action.interruptible === false).map(m => m.id), ['headStack']);
-    assert.equal(reg.index.random.reduce((s, r) => s + r.weight, 0), 15);
+    assert.equal(reg.index.random.reduce((s, r) => s + r.weight, 0), 17);
     assert(reg.index.random.every(entry => entry.chance === 0.5));
-    // Tea, boba and cola occupy the first six slots. Head stack gets the next two.
-    const pick = reg.pickWeightedRandomAction(() => 7 / 15);
+    // Tea, boba, cola and cookie occupy the first eight slots. Head stack gets the next two.
+    const pick = reg.pickWeightedRandomAction(() => 9 / 17);
     assert.equal(pick.action.id, 'headStack');
     assert.equal(pick.weight, 2);
     assert.equal(pick.cooldownMs, BUILTIN_TIMINGS.shortIdleCooldownMs);
@@ -383,10 +383,12 @@ for (let mask = 0; mask < 8; mask++) {
   assert.equal(Boolean(reg.findMenuAction('nosePick')), false);
   assert.deepEqual(reg.menuActions().slice(-5).map(m => m.id), ['headStack', 'cheekRub', 'stretch', 'whistle', 'makeup']);
   checkRandomHeadStack();
-  // Menu-only items must not be in random pool
+  // Menu-only items must not be in random pool; cookie is in both menu and random pool
   assert.equal(Boolean(reg.findMenuAction('noodle')), true);
   assert.equal(Boolean(reg.findMenuAction('drumstick')), true);
+  assert.equal(Boolean(reg.findMenuAction('cookie')), true);
   assert.equal(reg.index.random.some((r) => r.action.id === 'noodle' || r.action.id === 'drumstick'), false);
+  assert.equal(reg.index.random.some((r) => r.action.id === 'cookie'), true);
   // Rest reminder & lifecycle
   assert.equal(reg.restReminderStartAction()?.id, 'cheekRub');
   assert.equal(reg.restReminderAcknowledgeAction()?.id, 'stretch');

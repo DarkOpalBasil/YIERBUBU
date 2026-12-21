@@ -669,7 +669,7 @@ function installPetMock(pack) {
       }
       const triggerRandomStack = () => {
         emit('pet-input', { kind: 'activity' });
-        Math.random = () => 0.45; // Pass the shared roll and pick headStack in [6/15, 8/15).
+        Math.random = () => 0.49; // Pass the shared roll and pick headStack in [8/17, 10/17).
         tick(24999);
         wearing('布布');
         tick(1);

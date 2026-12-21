@@ -38,6 +38,7 @@ import { makeupDurationMs, makeupNextFrameIn } from './makeupMotion';
 import { nosePickDurationMs, nosePickNextFrameIn } from './nosePick';
 import { noodleDurationMs } from './noodle';
 import { drumstickDurationMs } from './drumstick';
+import { cookieDurationMs } from './cookie';
 import { colaDurationMs } from './cola';
 import { cheekRubDurationMs, cheekRubExitDuration } from './cheekRubMotion';
 import type { CheekPinchMotion } from './cheekPinch';
@@ -180,6 +181,7 @@ const shortIdleActions = {
   cola: { durationMs: colaDurationMs },
   noodle: { durationMs: noodleDurationMs },
   drumstick: { durationMs: drumstickDurationMs },
+  cookie: { durationMs: cookieDurationMs },
   cheekRub: { durationMs: cheekRubDurationMs },
   headStack: { durationMs: headStackDurationMs },
   stretch: { durationMs: stretchDurationMs },
@@ -214,6 +216,7 @@ const idleDescriptions: Record<IdleKind, string> = {
   cola: '正在喝可乐',
   noodle: '正在吃泡面',
   drumstick: '正在吃鸡腿',
+  cookie: '正在吃饼干',
   cheekRub: '正在揉脸',
   stretch: '正在伸懒腰',
   headStack: '正在和伙伴玩叠叠乐',

@@ -20,6 +20,7 @@ import { drawWhistleEye, drawWhistleMouth, drawWhistleNotes } from './whistle';
 import { drawNosePickEye, drawNosePickMouth, drawNosePickPaw } from './nosePick';
 import { drawNoodleCupAndArms, drawNoodleEye, drawNoodleTorso } from './noodle';
 import { drawDrumstickOverlay } from './drumstick';
+import { drawCookieOverlay } from './cookie';
 import { drawColaBrows, drawColaEye, drawColaOverlay } from './cola';
 
 export { scene };
@@ -483,7 +484,7 @@ function headPose(
   const cola = deskIdle?.kind === 'cola' ? deskIdle.pose : null;
   const noodle = deskIdle?.kind === 'noodle' ? deskIdle.pose : null;
   const drumstick = deskIdle?.kind === 'drumstick' ? deskIdle.pose : null;
-  const eatPose = noodle ?? drumstick;
+  const eatPose = noodle ?? drumstick ?? (deskIdle?.kind === 'cookie' ? deskIdle.pose : null);
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
   const whistle = deskIdle?.kind === 'whistle' ? deskIdle.pose : null;
   const nosePick = deskIdle?.kind === 'nosePick' && deskIdle.pose.expression > 0.003 ? deskIdle.pose : null;
@@ -1142,9 +1143,10 @@ export function drawBearScene(
   const cola = deskIdle?.kind === 'cola' ? deskIdle.pose : null;
   const noodle = deskIdle?.kind === 'noodle' ? deskIdle.pose : null;
   const drumstick = deskIdle?.kind === 'drumstick' ? deskIdle.pose : null;
+  const cookie = deskIdle?.kind === 'cookie' ? deskIdle.pose : null;
   const sleep = deskIdle?.kind === 'sleep' ? deskIdle.pose : null;
   const nosePick = deskIdle?.kind === 'nosePick' ? deskIdle.pose : null;
-  const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : boba ? boba.armReach : cola ? cola.armReach : noodle ? noodle.armReach : drumstick ? drumstick.armReach : sleep ? sleep.pawFold : 0;
+  const idleBusy = phone ? phone.pawBlend : tea ? tea.armReach : boba ? boba.armReach : cola ? cola.armReach : noodle ? noodle.armReach : drumstick ? drumstick.armReach : cookie ? cookie.armReach : sleep ? sleep.pawFold : 0;
   const pawFree = 1 - idleBusy;
   const leftReach = smoothStep(leftMotion?.swing ?? 0) * pawFree;
   // 抠鼻的爪子收回来时，画面右侧的爪子才逐渐接过按键。
@@ -1399,6 +1401,8 @@ export function drawBearScene(
     drawNoodleCupAndArms(ctx, character, noodle, head.transform, bearToScene);
   } else if (drumstick) {
     drawDrumstickOverlay(ctx, character, drumstick, head.transform, bearToScene);
+  } else if (cookie) {
+    drawCookieOverlay(ctx, character, cookie, head.transform, bearToScene);
   } else if (sleep) {
     drawRightFoldedForearm(ctx, character, sleep, torsoDx, torsoDy, bearToScene);
     // 用原头轮廓在颈肩交界处精准重描右脸颊下沿，避免右脸边缘露白点或双线。
