@@ -179,6 +179,7 @@ struct Preferences {
     always_on_top: bool,
     key_projection: bool,
     projection_height: u16,
+    paw_support: bool,
     #[cfg(windows)]
     power_saving: bool,
     headphones: bool,
@@ -203,6 +204,7 @@ impl Default for Preferences {
             always_on_top: true,
             key_projection: false,
             projection_height: 80,
+            paw_support: true,
             #[cfg(windows)]
             power_saving: false,
             headphones: false,
@@ -229,6 +231,7 @@ pub enum PreferenceChange {
     AlwaysOnTop(bool),
     KeyProjection(bool),
     ProjectionHeight(u16),
+    PawSupport(bool),
     #[cfg(windows)]
     PowerSaving(bool),
     Accessory(AccessoryPreferenceChange),
@@ -949,6 +952,7 @@ pub fn set_pet_preference(
             }
             file.saved.preferences.projection_height = value;
         }
+        PreferenceChange::PawSupport(value) => file.saved.preferences.paw_support = value,
         #[cfg(windows)]
         PreferenceChange::PowerSaving(value) => {
             let previous = file.saved.preferences.power_saving;
@@ -1033,6 +1037,7 @@ pub fn set_pet_preference(
         PreferenceChange::Opacity(_)
             | PreferenceChange::KeyProjection(_)
             | PreferenceChange::ProjectionHeight(_)
+            | PreferenceChange::PawSupport(_)
             | PreferenceChange::Accessory(_)
             | PreferenceChange::DevicesFacePet(_)
             | PreferenceChange::SweatRatePerSec(_)
@@ -3889,6 +3894,22 @@ mod tests {
         assert_eq!(saved["powerSaving"], true);
         let restored: Preferences = serde_json::from_value(saved).unwrap();
         assert!(restored.power_saving && restored.key_projection);
+    }
+
+    #[test]
+    fn paw_support_defaults_on_and_survives_reload() {
+        let mut prefs: Preferences = serde_json::from_str(r#"{"keyProjection":true}"#).unwrap();
+        assert!(prefs.paw_support);
+        let change: PreferenceChange =
+            serde_json::from_str(r#"{"kind":"pawSupport","value":false}"#).unwrap();
+        let PreferenceChange::PawSupport(enabled) = change else {
+            panic!("expected pawSupport preference");
+        };
+        prefs.paw_support = enabled;
+        let saved = serde_json::to_value(prefs).unwrap();
+        assert_eq!(saved["pawSupport"], false);
+        let restored: Preferences = serde_json::from_value(saved).unwrap();
+        assert!(!restored.paw_support && restored.key_projection);
     }
 
     #[test]

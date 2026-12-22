@@ -35,6 +35,7 @@ export interface PetPreferences {
   keyProjection: boolean;
   // 按键投影升起高度百分比（相对默认值）。
   projectionHeight: number;
+  pawSupport?: boolean;
   powerSaving?: boolean;
   headphones?: boolean;
   accessories?: Readonly<Record<string, SavedAccessoryState>>;

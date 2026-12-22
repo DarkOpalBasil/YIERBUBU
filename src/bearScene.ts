@@ -48,6 +48,7 @@ export interface PawMotion {
   swing: number;
   pressDepth: number;
   mouseGrip?: number;
+  support?: boolean;
 }
 
 // 空闲爪跟着上身平移，为正在按中间一列的爪子留出空间。
@@ -101,6 +102,7 @@ interface PawPose {
   headDip: number;
   forwardReach: number;
   mouseReach: number;
+  support?: boolean;
 }
 
 const mixPoint = (from: Point, to: Point, weight: number): Point => ({
@@ -495,22 +497,25 @@ function headPose(
   music?: MusicPose,
 ) {
   const rightReach = right?.reach ?? 0;
-  const rightTurn = rightReach * (right?.headTurn ?? 0);
-  const rightDip = rightReach * mix(0.22, 0.78, right?.headDip ?? 0);
-  const rightPress = right?.pressDepth ?? 0;
-  const leftKeyReach = left.reach - left.mouseReach;
-  const leftTurn = leftKeyReach * (1 - 0.48 * rightReach);
-  const leftPress = left.pressDepth * (1 - 0.48 * rightReach);
+  const activeRightReach = right?.support ? 0 : rightReach;
+  const rightTurn = activeRightReach * (right?.headTurn ?? 0);
+  const rightDip = activeRightReach * mix(0.22, 0.78, right?.headDip ?? 0);
+  const rightPress = right?.support ? 0 : right?.pressDepth ?? 0;
+  const leftKeyReach = left.support ? 0 : left.reach - left.mouseReach;
+  const leftTurn = leftKeyReach * (1 - 0.48 * activeRightReach);
+  const leftPress = left.support ? 0 : left.pressDepth * (1 - 0.48 * activeRightReach);
   const dip = Math.max(leftKeyReach, 0.2 * left.mouseReach, rightDip);
   const centered = facing === 'center';
   const lookingDown = facing !== 'left';
-  const headDrop = Math.max(3 * leftKeyReach, 1.2 * left.mouseReach, rightReach * mix(0.7, 5.8, right?.headDip ?? 0));
-  const rightForward = right?.forwardReach ?? 0;
-  const lean = 4 * Math.max(left.forwardReach, rightForward) + 2 * Math.min(left.forwardReach, rightForward);
+  const headDrop = Math.max(3 * leftKeyReach, 1.2 * left.mouseReach, activeRightReach * mix(0.7, 5.8, right?.headDip ?? 0));
+  const leftForward = left.support ? 0 : left.forwardReach;
+  const rightForward = right?.support ? 0 : right?.forwardReach ?? 0;
+  const lean = 4 * Math.max(leftForward, rightForward) + 2 * Math.min(leftForward, rightForward);
   const pressDrop = 1.5 * Math.max(left.pressDepth, 0.53 * rightPress);
   // 双爪伸出时由躯干撑高颈部。触键时头仍然会跟着按键深度轻点。
-  const pairedNod = 1 + 1.4 * Math.max(left.forwardReach, rightForward) + 0.8 * Math.max(left.pressDepth, rightPress);
-  const keyNod = lookingDown ? 2 * Math.max(leftKeyReach, rightReach) : 0;
+  const pairedNod = 1 + 1.4 * Math.max(leftForward, rightForward)
+    + 0.8 * Math.max(left.support ? 0 : left.pressDepth, rightPress);
+  const keyNod = lookingDown ? 2 * Math.max(leftKeyReach, activeRightReach) : 0;
   const drop = mix(headDrop + lean + pressDrop, pairedNod, bothExtended) - neckLift + keyNod;
   // 右爪敲近键时只轻点头，越往外够才略微侧转，颈部仍贴着身体。
   const angle = -0.035 * leftTurn - 0.018 * leftPress + 0.021 * rightTurn + 0.005 * rightPress * (right?.headTurn ?? 0);
@@ -981,6 +986,7 @@ function posePaw(
     headTurn: clamp((115 - x) / 84, 0, 1),
     headDip: clamp((key.y - 165) / 43, 0, 1),
     forwardReach: smoothStep((key.y - 193) / 5) * (reach - mouseReach),
+    support: motion?.support === true,
   };
 }
 

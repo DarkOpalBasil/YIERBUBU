@@ -183,7 +183,7 @@
       <ul>
         <li><strong>角色与外观</strong>：实时交接切换「一二 / 布布」或外置角色包；支持 <code>25%–150%</code> 无级缩放与 <code>10%–100%</code> 透明度调节（鼠标穿透时悬停自动淡化至最高 <code>50%</code>）</li>
         <li><strong>窗口与启动</strong>：一键开关始终置顶、开机自启动；macOS 支持「在全屏应用上方显示」，Windows 支持以管理员身份运行与自启的<strong>游戏模式</strong></li>
-        <li><strong>键鼠与交互</strong>：开关 3D 按键投影（默认关闭）并调节投影高度，自定义 <code>61 / 87 / 98 / 104 / 108</code> 键布局、键鼠正反方向与注视优先级</li>
+        <li><strong>键鼠与交互</strong>：开关 3D 按键投影（默认关闭）并调节投影高度，自定义 <code>61 / 87 / 98 / 104 / 108</code> 键布局、键鼠正反方向、空闲爪扶键盘与注视优先级</li>
         <li><strong>流汗设置</strong>：可调打字频率与连续时长；消退时默认平滑淡出，也可开启抬臂擦汗并将汗滴甩飞</li>
         <li><strong>休息提醒</strong>：自定义提醒间隔与触发条件</li>
         <li><strong>版本与更新</strong>：支持手动或启动自动检查更新（优先 GitCode，回退 GitHub），确认后安装；自建发布见 <a href="docs/release-guide.md">三平台发版指南</a></li>

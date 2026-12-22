@@ -431,6 +431,7 @@ async function startBearScene(
   let projectionEnabled = projectionControl.checked;
   // 按键投影升起高度（相对默认值的百分比，100 = 设计值）。
   let projectionHeight = 100;
+  let pawSupportEnabled = true;
   let gazePriority: GazePriority = 'keyboard';
   let restPreferences = defaultRestReminder;
   const depths = new Map<KeyPlacement, number>();
@@ -634,6 +635,7 @@ async function startBearScene(
       projectionEnabled = settings.preferences.keyProjection;
       projectionHeight = settings.preferences.projectionHeight ?? 80;
       projectionLayer.style.setProperty('--projection-scale', String(projectionHeight / 100));
+      pawSupportEnabled = settings.preferences.pawSupport !== false;
       gazePriority = settings.preferences.gazePriority ?? 'keyboard';
       accessoryStates = settings.preferences.accessories ?? {};
       startupHeadphones = headphonePreference(accessoryStates, settings.preferences.headphones);
@@ -1549,12 +1551,14 @@ async function startBearScene(
       return;
     }
     const amount = isFishingVisible(fishing) ? fishing.amount : 0;
-    // 鼠标优先且有鼠标输入时朝向固定为左（转头交给瞳孔视线），无鼠标输入时回到按键朝向。
+    // 头部姿态随按键位置连续变化，视线始终指向实际活动键，而不是按左右手直接整头侧转。
     const mouseGazeActive = isMouseGazeActive(now);
     const facing = mouseGazeActive
       ? 'left'
       : gazeKey ? keyPosition(gazeKey, workstation.devicesFacePet).facing : 'left';
     const gazeOffset = mouseGazeOffset(now);
+    // 头部向右镜像后，局部 X 视线偏移也要反向，才能继续看向活动手。
+    const keyGazeOffset = facing === 'right' ? { x: -typingGaze.x, y: typingGaze.y } : typingGaze;
     const pinkMouse = runtimeHost.deviceTheme.mouse === 'pink';
     if (characterSwitch) {
       fishingFrameVisible = false;
@@ -1613,7 +1617,7 @@ async function startBearScene(
         mouseSwing, sweatMotion?.opacity ?? 0) : undefined;
       wantsMusicFrame = canSway && (music.active || pose !== undefined);
       hitRegions = runtimeHost.draw(ctx, buildFrame({
-        facing, sweat: sweatMotion, deskIdle, cleanFrame: true, music: pose, gazeOffset: gazeOffset ?? typingGaze,
+        facing, sweat: sweatMotion, deskIdle, cleanFrame: true, music: pose, gazeOffset: gazeOffset ?? keyGazeOffset,
       }));
       drawMouseClickEffects(ctx, mouseClickEffects, pinkMouse, now, scene.width);
       return;
@@ -2072,12 +2076,13 @@ async function startBearScene(
 
   function keyTarget(side: Hand, motion: KeyMotion | null): HandTarget | null {
     const { devicesFacePet, keyboardLayout } = workstation;
-    // 空闲爪保持稳定悬停，不再随另一只手的按键深度上下抖动；握鼠标时右爪随身体前倾搭在键盘后沿。
-    const brace = side === 'right' && left.pose ? (left.pose.mouseGrip ?? 0) * left.pose.swing : 0;
-    const hover = Math.max(0.78 * typingReady, 0.70 * brace);
+    // 空闲爪保持稳定悬停；只有握鼠同时敲键时，右爪才随身体前倾支撑在键盘后沿。
+    const brace = pawSupportEnabled && side === 'right' && motion && left.pose
+      ? (left.pose.mouseGrip ?? 0) * left.pose.swing : 0;
+    const hover = pawSupportEnabled ? Math.max(0.78 * typingReady, 0.70 * brace) : 0;
     if (!motion) {
       if (!hover) return null;
-      return { id: 'hover', pose: { aim: typingHover(side, typingOffset.x, brace), swing: hover, pressDepth: 0 } };
+      return { id: 'hover', pose: { aim: typingHover(side, typingOffset.x, brace), swing: hover, pressDepth: 0, support: true } };
     }
     const depth = pressDepthAt(motion.progress);
     let aim: { x: number; y: number } = keyPoint(motion.key, depth, devicesFacePet, keyboardLayout);
@@ -2150,7 +2155,7 @@ async function startBearScene(
     else if (activeKey || motions.size === 0) gazeKey = activeKey;
 
     const now = performance.now();
-    const readyGoal = !pawsBusy && (activeKey || (!mouseActive && hoverHoldUntil > now)) ? 1 : 0;
+    const readyGoal = pawSupportEnabled && !pawsBusy && (activeKey || (!mouseActive && hoverHoldUntil > now)) ? 1 : 0;
     const rate = readyGoal ? hoverRate.raise : hoverRate.release;
     typingReady = approach(typingReady, readyGoal, immediate ? 1 : 1 - Math.exp(-rate * seconds), 0.008);
 
@@ -2453,6 +2458,11 @@ async function startBearScene(
     }
   }
 
+  function releasePhysicalKey(code: string): void {
+    release(`key:${code}`);
+    release(`background:${code}`);
+  }
+
   function preserveBrowserShortcut(event: KeyboardEvent): boolean {
     return event.code === 'Tab' || event.code === 'Escape' || event.metaKey || event.ctrlKey || event.altKey;
   }
@@ -2504,10 +2514,9 @@ async function startBearScene(
     if (!inputEnabled || exitStartedAt !== null) return;
     // 结束了锁定动作后，松键仍需正常释放，避免按键卡在按下状态。
     recordActivity();
-    const source = `key:${event.code}`;
-    if (!inputs.has(source)) return;
+    if (!inputs.has(`key:${event.code}`) && !inputs.has(`background:${event.code}`)) return;
     if (!preserveBrowserShortcut(event)) event.preventDefault();
-    release(source);
+    releasePhysicalKey(event.code);
   });
 
   function resetPointer(): void {
@@ -3212,6 +3221,10 @@ async function startBearScene(
       if (payload.projectionHeight !== undefined && payload.projectionHeight !== projectionHeight) {
         applyProjectionHeight(payload.projectionHeight);
       }
+      if (payload.pawSupport !== undefined && payload.pawSupport !== pawSupportEnabled) {
+        pawSupportEnabled = payload.pawSupport;
+        scheduleMotion();
+      }
       applyAccessoryPreferences(payload);
       setRestPreferences(payload.restReminder);
     });
@@ -3257,8 +3270,8 @@ async function startBearScene(
       } else if (payload.kind === 'key' || payload.kind === 'backgroundKey') {
         const source = `background:${payload.code}`;
         if (!payload.down) {
-          // 松开前可能已经把焦点切回桌宠。
-          release(source);
+          // 松开前可能已经把焦点切回桌宠，两路输入来源都要释放。
+          releasePhysicalKey(payload.code);
         } else if (payload.kind === 'backgroundKey' || !document.hasFocus()) {
           const key = keyForCode(payload.code, workstation.keyboardLayout);
           if (key) hold(source, key, true);

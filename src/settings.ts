@@ -68,6 +68,7 @@ const keyboardLayout = document.querySelector<HTMLSelectElement>('#keyboard-layo
 const gazePriority = document.querySelector<HTMLSelectElement>('#gaze-priority')!;
 const powerSaving = document.querySelector<HTMLDivElement>('#power-saving')!;
 const powerSavingInput = powerSaving.querySelector<HTMLInputElement>('input')!;
+const pawSupportInput = form.querySelector<HTMLInputElement>('input[name="pawSupport"]')!;
 const autostartInput = document.querySelector<HTMLInputElement>('#autostart')!;
 const autostartGameModeRow = document.querySelector<HTMLDivElement>('#autostart-game-mode-row')!;
 const autostartGameModeInput = document.querySelector<HTMLInputElement>('#autostart-game-mode')!;
@@ -609,6 +610,7 @@ function displayPreferences(preferences: PetPreferences, overFullscreen?: boolea
     const value = preferences[input.name as keyof PetPreferences];
     input.checked = input.type === 'radio' ? input.value === String(value) : value === true;
   }
+  pawSupportInput.checked = preferences.pawSupport !== false;
   savedLegacyHeadphones = preferences.headphones === true;
   savedAccessories = { ...(preferences.accessories ?? {}) };
   renderAppearanceAccessories();
@@ -754,6 +756,7 @@ function preferenceFor(input: EventTarget | null): PreferenceChange | undefined 
     case 'keyProjection':
     case 'sweatWipe':
     case 'powerSaving':
+    case 'pawSupport':
     case 'overFullscreen':
       return { kind: input.name, value: input.checked };
   }

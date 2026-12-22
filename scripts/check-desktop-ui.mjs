@@ -609,6 +609,14 @@ function installPetMock(pack) {
       emit('pet-input', { kind: 'backgroundKey', code: 'KeyA', down: false });
       tick(500);
 
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyD' }));
+      emit('pet-input', { kind: 'backgroundKey', code: 'KeyD', down: true });
+      check(document.querySelector('#press-status').textContent.includes('按下'), 'Expected dual-source key hold');
+      emit('pet-input', { kind: 'backgroundKey', code: 'KeyD', down: false });
+      tick(500);
+      check(!document.querySelector('#press-status').textContent.includes('按下'), 'Physical key-up left another input source held');
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyD' }));
+
       // Simulate Win+L lock screen where key-up is lost and backend emits reset.
       emit('pet-input', { kind: 'backgroundKey', code: 'MetaLeft', down: true });
       emit('pet-input', { kind: 'backgroundKey', code: 'KeyL', down: true });
@@ -1107,6 +1115,15 @@ async function runTests(port, baseUrl) {
         cmd === 'set_pet_preference' && args.change.kind === 'powerSaving' && args.change.value === true);
     `);
     assert(powerToggle, 'Windows power saving should default to off and send the saved preference');
+    const pawSupportToggle = await evalJson(`
+      const input = document.querySelector('input[name="pawSupport"]');
+      if (!input?.getClientRects().length || !input.checked) return false;
+      input.click();
+      await new Promise(r => setTimeout(r, 20));
+      return window.__mockState.invokes.some(({cmd, args}) =>
+        cmd === 'set_pet_preference' && args.change.kind === 'pawSupport' && args.change.value === false);
+    `);
+    assert(pawSupportToggle, 'Paw support should default to on and send the disabled preference');
     assert(initial.cardCount === 2, `Expected 2 pack cards, got ${initial.cardCount}`);
     assert(initial.injectedImgs === 0 && !initial.xssTriggered, 'XSS payload must render as pure text');
     assert(initial.authorText.includes('<img src=x'), `Author text should render literal string: ${initial.authorText}`);
