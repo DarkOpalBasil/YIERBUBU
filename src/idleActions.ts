@@ -1,13 +1,18 @@
 import type { Character } from './bearScene';
+import { BUILTIN_TIMINGS } from './characters/builtin/actions';
 import {
-  bell, clamp, clipAboveKeyboard, drawChubbyBearArm, easeInCubic, easeInOutCubic, easeOutBack, easeOutCubic, mix, oval, plateau, smoothStep,
+  bell, clamp, clipAboveKeyboard, drawChubbyBearArm, easeInCubic, easeInOutCubic, easeOutBack, easeOutCubic,
+  fillRoundRect, mix, oval, plateau, smoothStep,
 } from './drawUtils';
+import { headStackExitPoseAt, headStackPoseAt, type HeadStackPose } from './headStackMotion';
 import { stretchEnterMs, stretchExitPoseAt, stretchPoseAt, type StretchPose } from './stretchMotion';
 import { whistleEnterMs, whistleExitPoseAt, whistlePoseAt, type WhistlePose } from './whistle';
 import { makeupExitPoseAt, makeupPoseAt, type MakeupPose } from './makeupMotion';
 import { nosePickExitPoseAt, nosePickPoseAt, type NosePickPose } from './nosePick';
 import { noodleEnterMs, noodleExitPoseAt, noodlePoseAt, type NoodlePose } from './noodle';
 import { drumstickEnterMs, drumstickExitPoseAt, drumstickPoseAt, type DrumstickPose } from './drumstick';
+import { cookieEnterMs, cookieExitPoseAt, cookiePoseAt, type CookiePose } from './cookie';
+import { colaEnterMs, colaExitPoseAt, colaPoseAt, type ColaPose } from './cola';
 import { cheekRubEnterMs, cheekRubExitPoseAt, cheekRubPoseAt, type CheekRubPose } from './cheekRubMotion';
 
 type DeskIdleKind = DeskIdlePose['kind'];
@@ -16,10 +21,7 @@ export type IdleKind = 'fishing' | DeskIdleKind;
 export const idleDelayMs = 2 * 60_000;
 export const deepSleepIdleMs = 8 * 60_000;
 export const deskIdleFrameMs = 33;
-export const shortIdleMinMs = 25_000;
-export const shortIdleMaxMs = 45_000;
-export const shortIdleTriggerChance = 0.35;
-export const shortIdleCooldownMs = 3 * 60_000;
+export const { shortIdleMinMs, shortIdleMaxMs, shortIdleTriggerChance, shortIdleCooldownMs } = BUILTIN_TIMINGS;
 
 const phoneEnterMs = 1_650;
 const phoneExitMs = 650;
@@ -36,12 +38,14 @@ const sleepExitMs = 950;
 export const teaDurationMs = teaEnterMs + teaCycleMs;
 export const bobaDurationMs = bobaEnterMs + bobaCycleMs * bobaCycles;
 
-export const deskIdleEnterMs: Record<DeskIdleKind, number> = {
+export const deskIdleEnterMs: Record<Exclude<DeskIdleKind, 'headStack'>, number> = {
   phone: phoneEnterMs,
   tea: teaEnterMs,
   boba: bobaEnterMs,
+  cola: colaEnterMs,
   noodle: noodleEnterMs,
   drumstick: drumstickEnterMs,
+  cookie: cookieEnterMs,
   cheekRub: cheekRubEnterMs,
   stretch: stretchEnterMs,
   whistle: whistleEnterMs,
@@ -127,13 +131,16 @@ export type BearIdlePose =
   | { kind: 'phone'; pose: PhonePose }
   | { kind: 'tea'; pose: TeaPose }
   | { kind: 'boba'; pose: BobaPose }
+  | { kind: 'cola'; pose: ColaPose }
   | { kind: 'noodle'; pose: NoodlePose }
   | { kind: 'drumstick'; pose: DrumstickPose }
+  | { kind: 'cookie'; pose: CookiePose }
   | { kind: 'whistle'; pose: WhistlePose }
   | { kind: 'nosePick'; pose: NosePickPose }
   | { kind: 'sleep'; pose: SleepPose };
 
 export type DeskIdlePose = BearIdlePose
+  | { kind: 'headStack'; pose: HeadStackPose }
   | { kind: 'cheekRub'; pose: CheekRubPose }
   | { kind: 'stretch'; pose: StretchPose }
   | { kind: 'makeup'; pose: MakeupPose };
@@ -638,9 +645,12 @@ export function deskIdlePoseAt(kind: DeskIdleKind, elapsedMs: number, character:
   if (kind === 'phone') return { kind: 'phone', pose: phonePoseAt(elapsedMs) };
   if (kind === 'tea') return { kind: 'tea', pose: teaPoseAt(elapsedMs) };
   if (kind === 'boba') return { kind: 'boba', pose: bobaPoseAt(elapsedMs) };
+  if (kind === 'cola') return { kind: 'cola', pose: colaPoseAt(elapsedMs) };
   if (kind === 'noodle') return { kind: 'noodle', pose: noodlePoseAt(elapsedMs) };
   if (kind === 'drumstick') return { kind: 'drumstick', pose: drumstickPoseAt(elapsedMs) };
+  if (kind === 'cookie') return { kind: 'cookie', pose: cookiePoseAt(elapsedMs) };
   if (kind === 'cheekRub') return { kind: 'cheekRub', pose: cheekRubPoseAt(elapsedMs) };
+  if (kind === 'headStack') return { kind, pose: headStackPoseAt(character, elapsedMs) };
   if (kind === 'stretch') return { kind: 'stretch', pose: stretchPoseAt(character, elapsedMs) };
   if (kind === 'whistle') {
     const pose = whistlePoseAt(elapsedMs);
@@ -670,6 +680,10 @@ export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): D
     const pose = bobaExitPoseAt(exitElapsedMs, from.pose);
     return pose ? { kind: 'boba', pose } : null;
   }
+  if (from.kind === 'cola') {
+    const pose = colaExitPoseAt(exitElapsedMs, from.pose);
+    return pose ? { kind: 'cola', pose } : null;
+  }
   if (from.kind === 'noodle') {
     const pose = noodleExitPoseAt(exitElapsedMs, from.pose);
     return pose ? { kind: 'noodle', pose } : null;
@@ -678,9 +692,17 @@ export function deskIdleExitPoseAt(from: DeskIdlePose, exitElapsedMs: number): D
     const pose = drumstickExitPoseAt(exitElapsedMs, from.pose);
     return pose ? { kind: 'drumstick', pose } : null;
   }
+  if (from.kind === 'cookie') {
+    const pose = cookieExitPoseAt(exitElapsedMs, from.pose);
+    return pose ? { kind: 'cookie', pose } : null;
+  }
   if (from.kind === 'cheekRub') {
     const pose = cheekRubExitPoseAt(exitElapsedMs, from.pose);
     return pose ? { kind: 'cheekRub', pose } : null;
+  }
+  if (from.kind === 'headStack') {
+    const pose = headStackExitPoseAt(from.pose, exitElapsedMs);
+    return pose ? { kind: 'headStack', pose } : null;
   }
   if (from.kind === 'stretch') {
     const pose = stretchExitPoseAt(from.pose, exitElapsedMs);
@@ -734,25 +756,18 @@ export function drawPhoneAndPaws(
 
   const pw = 60;
   const ph = 31;
-  ctx.beginPath();
-  ctx.roundRect(-pw / 2, -ph / 2, pw, ph, 5.5);
   ctx.fillStyle = '#96dbf8';
-  ctx.fill();
+  fillRoundRect(ctx, -pw / 2, -ph / 2, pw, ph, 5.5);
   ctx.lineWidth = 3.5;
   ctx.stroke();
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(-pw / 2 + 2.5, -ph / 2 + 2.5, pw - 5, 5.5, 3);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
-  ctx.fill();
-  ctx.restore();
+  fillRoundRect(ctx, -pw / 2 + 2.5, -ph / 2 + 2.5, pw - 5, 5.5, 3);
 
   ctx.fillStyle = ink;
   oval(ctx, pw / 2 - 9.2, -3.4, 2.1, 2.1);
   oval(ctx, pw / 2 - 8.3, 4.1, 2.4, 2.4);
 
-  ctx.save();
   ctx.translate(-pw / 2 + 1.5, 2.2);
   ctx.rotate(-0.08);
   ctx.beginPath();
@@ -761,8 +776,6 @@ export function drawPhoneAndPaws(
   ctx.fill();
   ctx.lineWidth = outlineWidth;
   ctx.stroke();
-  ctx.restore();
-
   ctx.restore();
 
   const gripX = baseX + Math.cos(rot) * (pw / 2 - 2) - Math.sin(rot) * 2.5;
@@ -873,9 +886,7 @@ export function drawRightFoldedForearm(
 export function drawMorphEye(ctx: CanvasRenderingContext2D, cx: number, cy: number, open: number): void {
   ctx.fillStyle = ink;
   if (open <= 0.04) {
-    ctx.beginPath();
-    ctx.roundRect(cx - 8.2, cy - 1.7, 16.4, 3.4, 1.7);
-    ctx.fill();
+    fillRoundRect(ctx, cx - 8.2, cy - 1.7, 16.4, 3.4, 1.7);
     return;
   }
   if (open >= 0.96) {
@@ -1003,9 +1014,7 @@ export function drawTeaEye(ctx: CanvasRenderingContext2D, cx: number, cy: number
   if (!isLeft) ctx.rotate(0.10 * dash);
   const rx = mix(7, 8.6, dash);
   const ry = mix(7.2, 2.7, dash);
-  ctx.beginPath();
-  ctx.roundRect(-rx, -ry, rx * 2, ry * 2, ry);
-  ctx.fill();
+  fillRoundRect(ctx, -rx, -ry, rx * 2, ry * 2, ry);
   ctx.restore();
 }
 
@@ -1294,9 +1303,7 @@ export function drawBobaEye(ctx: CanvasRenderingContext2D, cx: number, cy: numbe
   ctx.fillStyle = ink;
   const eyeY = cy - suck * 0.9;
   if (blink > 0.4) {
-    ctx.beginPath();
-    ctx.roundRect(cx - 7.8, eyeY - 1.6, 15.6, 3.2, 1.6);
-    ctx.fill();
+    fillRoundRect(ctx, cx - 7.8, eyeY - 1.6, 15.6, 3.2, 1.6);
     return;
   }
   const rx = mix(6.9, 7.6, blink * 2);
@@ -1310,6 +1317,7 @@ export function drawBobaCupAndArms(
   pose: BobaPose,
   headTransform: DOMMatrix,
   bearToScene: DOMMatrix,
+  wearingHeadphones = false,
 ): void {
   if (pose.armReach <= 0.005 && pose.cupLift <= 0.005 && pose.textAlpha <= 0.01) return;
   const fur = furColors[character];
@@ -1429,9 +1437,7 @@ export function drawBobaCupAndArms(
 
       // 杯壁高光。
       ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
-      ctx.beginPath();
-      ctx.roundRect(-topHW + 3.2, bodyTop + 2.5, 3.2, 24, 1.6);
-      ctx.fill();
+      fillRoundRect(ctx, -topHW + 3.2, bodyTop + 2.5, 3.2, 24, 1.6);
       ctx.restore();
 
       ctx.strokeStyle = ink;
@@ -1441,11 +1447,8 @@ export function drawBobaCupAndArms(
       // 白色扁圆杯盖。
       const lidW = topHW * 2 + 5.5;
       const lidH = 6.2;
-      ctx.beginPath();
-      ctx.roundRect(-lidW / 2, bodyTop - lidH + 0.5, lidW, lidH, 3.0);
       ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      ctx.strokeStyle = ink;
+      fillRoundRect(ctx, -lidW / 2, bodyTop - lidH + 0.5, lidW, lidH, 3.0);
       ctx.lineWidth = 3.1;
       ctx.stroke();
       ctx.restore();
@@ -1506,9 +1509,11 @@ export function drawBobaCupAndArms(
     ctx.lineCap = 'round';
 
     const step = pose.textStep;
+    const hpLiftX = wearingHeadphones ? 22 : 0;
+    const hpLiftY = wearingHeadphones ? 8 : 0;
     const items = [
-      { x: 204 + (step ? -2.5 : 1.5), y: 38 + (step ? -2.0 : 1.5), rot: step ? -0.10 : -0.04 },
-      { x: 374 + (step ? 2.5 : -1.5), y: 40 + (step ? -1.5 : 2.0), rot: step ? 0.08 : 0.02 },
+      { x: 204 - hpLiftX + (step ? -2.5 : 1.5), y: 38 - hpLiftY + (step ? -2.0 : 1.5), rot: step ? -0.10 : -0.04 },
+      { x: 374 + hpLiftX + (step ? 2.5 : -1.5), y: 40 - hpLiftY + (step ? -1.5 : 2.0), rot: step ? 0.08 : 0.02 },
     ];
     for (const item of items) {
       ctx.save();

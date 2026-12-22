@@ -2,6 +2,7 @@
 
 use tauri::Manager;
 
+mod character_packs;
 mod desktop;
 #[cfg(target_os = "linux")]
 mod linux_presentation;
@@ -9,6 +10,8 @@ mod linux_presentation;
 mod dock_menu;
 #[cfg(windows)]
 mod game_mode;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod music;
 #[cfg(windows)]
 mod windows_autostart;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -56,6 +59,8 @@ fn main() {
         tauri_plugin_autostart::MacosLauncher::LaunchAgent,
         None,
     ));
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    let builder = builder.manage(music::MusicMonitor::default());
     #[cfg(windows)]
     let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
 
@@ -78,6 +83,14 @@ fn main() {
             desktop::get_pet_settings,
             desktop::get_cursor_position,
             desktop::set_pet_preference,
+            desktop::request_character_selection,
+            desktop::set_character_selection,
+            desktop::confirm_pet_exit,
+            desktop::pick_character_pack_file,
+            desktop::list_character_packs,
+            desktop::install_character_pack,
+            desktop::uninstall_character_pack,
+            desktop::load_character_pack,
             desktop::set_autostart,
             desktop::open_pet_settings,
             desktop::open_pet_menu,
@@ -89,6 +102,8 @@ fn main() {
             updater::ignore_current_update_version,
             #[cfg(target_os = "linux")]
             linux_presentation::present_pet_frame,
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            music::set_music_monitor,
             #[cfg(windows)]
             game_mode::restart_in_game_mode,
             #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -99,6 +114,8 @@ fn main() {
             desktop::hide_pet_window,
             #[cfg(any(windows, target_os = "macos"))]
             desktop::pet_menu_state,
+            #[cfg(any(windows, target_os = "macos"))]
+            desktop::fit_pet_menu,
             #[cfg(any(windows, target_os = "macos"))]
             desktop::close_pet_menu,
             #[cfg(target_os = "macos")]
@@ -124,6 +141,13 @@ fn main() {
             }
             if window.label() == "main" {
                 match event {
+                    #[cfg(target_os = "macos")]
+                    tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                        // A backing-scale change need not include a move in screen points.
+                        if let Ok(at) = window.outer_position() {
+                            desktop::remember_position(window.app_handle(), at);
+                        }
+                    }
                     tauri::WindowEvent::Moved(position) => {
                         desktop::remember_position(window.app_handle(), *position);
                     }
@@ -178,6 +202,8 @@ fn main() {
             }
         }
         if matches!(event, tauri::RunEvent::Exit) {
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            app.state::<music::MusicMonitor>().stop();
             #[cfg(windows)]
             desktop::shutdown_windows_topmost(app);
             #[cfg(windows)]
